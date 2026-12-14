@@ -182,6 +182,48 @@ class DashboardTest(unittest.TestCase):
         self.assertIsNone(w.assistant_pending)
         self.assertEqual(w.command.text(), "Open Chrome")
 
+    def chat(self, question):
+        w = self.window
+        w.command.setText(question)
+        w.command.returnPressed.emit()
+        if w.assistant_pending:
+            w.assistant_pending[1].result(timeout=3)
+            w.finish_assistant_reply()
+        return w.conversation.item(w.conversation.count()-1).text()
+
+    @patch("sayona.ollama_reply", return_value="An explanation")
+    @patch("assistant_search.online")
+    def test_search_follow_up_and_reset(self, online, chat):
+        w = self.window
+        w.navigation.setCurrentRow(5)
+        first = app.search.Hit("EEG research", "Signal processing", "https://example.com/paper")
+        online.return_value = app.search.Results("Sources", [first])
+        self.assertIn("EEG research", self.chat("Find research papers on EEG"))
+        online.assert_called_once_with(app.search.Search("papers", "EEG"))
+        self.assertIn("An explanation", self.chat("Tell me more about the first one"))
+        self.assertIn("Signal processing", chat.call_args.args[0][0]["content"])
+        with patch.object(w, "open_hit", return_value="Opening your selection.") as open_hit:
+            self.chat("Open the first one")
+            open_hit.assert_called_once_with(first)
+            w.new_chat_button.click()
+            self.assertEqual(w.chat_history, [])
+            self.assertEqual(w.last_results, [])
+            self.chat("open result 1")
+            self.assertEqual(open_hit.call_count, 1)
+
+    @patch("sayona.ollama_reply")
+    @patch("assistant_search.online")
+    @patch("assistant_search.files")
+    def test_local_search_and_schedule_do_not_use_network(self, files, online, llm):
+        files.return_value = app.search.Results("Found files", [])
+        self.chat("Find my CV")
+        files.assert_called_once_with("CV")
+        self.db.execute("INSERT INTO reminders(title, due) VALUES('Finish project', 1)")
+        self.assertIn("Finish project", self.chat("What am I supposed to do today?"))
+        self.assertIn("Finish project", self.chat("What's on my schedule today?"))
+        online.assert_not_called()
+        llm.assert_not_called()
+
     def test_quick_chat_uses_local_clock(self):
         w = self.window
         w.floating.edit.setText("what time is it")

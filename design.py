@@ -446,8 +446,10 @@ class ChatDelegate(QStyledItemDelegate):
         width = max(160, int(self.view.viewport().width() * (.77 if user else .93)) - pad - 20)
         font = QFont("Segoe UI")
         font.setPixelSize(15)
-        flags = Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere
         metrics = QFontMetrics(font)
+        flags = Qt.TextFlag.TextWordWrap
+        if any(metrics.horizontalAdvance(word) > width for word in text.split()):
+            flags = Qt.TextFlag.TextWrapAnywhere
         rect = metrics.boundingRect(QRect(0, 0, width, 100000), int(flags), text)
         return font, text, flags, user, pair, min(width, rect.width()+4)+pad, max(48 if pair else 23, rect.height())+22
 

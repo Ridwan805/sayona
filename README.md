@@ -125,6 +125,31 @@ My PC samples CPU, memory and GPU while the page is visible. Hardware counters
 and Windows events depend on Windows permissions and driver support. Check
 open apps takes a snapshot of app names and keeps it for this session only.
 
+## Chat, search and follow-ups
+
+Open Assistant or the floating chat. Ask a question normally for local chat
+with Ollama. The last eight exchanges stay in memory for follow-up questions.
+Choose **New chat** or type “clear chat” to clear the conversation, search
+results and match context. Closing the dashboard to the tray keeps the session.
+
+| Try saying | What happens |
+| --- | --- |
+| Find a Python tutorial | Searches Bing with Wikipedia as a fallback |
+| Find news about Dhaka | Looks for Google News headlines |
+| Find research papers on EEG | Looks up journal articles through Crossref |
+| Find my statistics PDF | Looks for matching filenames in Desktop, Documents and Downloads |
+| Open the second one | Opens that web source or shows a local item in File Explorer |
+| Summarize these results | Uses the local model to discuss the numbered previews |
+| What am I supposed to do today? | Lists today's reminders and unfinished overdue tasks |
+
+The search buttons insert editable prompts. Online searches send the query to
+the selected provider. Local file search scans names only, skips hidden project
+folders and junctions, and stops after 40,000 entries or five seconds. It
+shows up to five matches, newest first. Double-click a result to open its
+source or reveal a file. The model can see previews for follow-up questions.
+It does not download the linked articles or read the files. Verify important
+details at the original source.
+
 ## Ask for sports in Assistant
 
 Try "fixtures of La Liga today", "live cricket scores", "Bangladesh cricket
