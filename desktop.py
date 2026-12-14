@@ -1,16 +1,28 @@
 """On-demand Windows integrations and compact desktop controls."""
+import array
 from collections import deque
 import ctypes as ct
+import math
 import os
+from pathlib import Path
 import shutil
 import subprocess
+import sys
+import tempfile
 import time
+import wave
 
 from PySide6.QtCore import Qt, QPointF, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 
 import design as ui
+
+try:
+    import sounddevice as sd
+    import speech_recognition as sr
+except ImportError:
+    sd = sr = None
 
 
 def windows_command(script, timeout):
@@ -23,16 +35,94 @@ def windows_command(script, timeout):
     return result.stdout.strip()
 
 
-def dictate():
-    return windows_command("""
+def _pcm_rms(pcm_bytes):
+    samples = array.array("h")
+    usable = len(pcm_bytes) - (len(pcm_bytes) % 2)
+    if usable <= 0:
+        return 0.0
+    samples.frombytes(pcm_bytes[:usable])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return math.sqrt(sum(sample * sample for sample in samples) / len(samples))
+
+
+def _windows_dictate_file(wav_path):
+    escaped = wav_path.replace("'", "''")
+    return windows_command(f"""
         Add-Type -AssemblyName System.Speech
         $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
-        try {
+        try {{
             $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
-            $engine.SetInputToDefaultAudioDevice()
-            $engine.Recognize([TimeSpan]::FromSeconds(7)).Text
-        } finally { $engine.Dispose() }
+            $engine.SetInputToWaveFile('{escaped}')
+            $result = $engine.Recognize()
+            if ($result) {{ $result.Text }}
+        }} finally {{ $engine.Dispose() }}
     """, 18)
+
+
+def dictate():
+    if sd is None or sr is None:
+        return windows_command("""
+            Add-Type -AssemblyName System.Speech
+            $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
+            try {
+                $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+                $engine.SetInputToDefaultAudioDevice()
+                $result = $engine.Recognize([TimeSpan]::FromSeconds(7))
+                if ($result) { $result.Text }
+            } finally { $engine.Dispose() }
+        """, 18)
+
+    sample_rate = 16000
+    chunk_frames = 1600  # 100 ms
+    chunks = []
+    ambient = 0.0
+    speech_detected = False
+    started = time.monotonic()
+    last_speech = started
+    try:
+        with sd.RawInputStream(samplerate=sample_rate, channels=1, dtype="int16", blocksize=chunk_frames) as stream:
+            for idx in range(120):  # up to 12 seconds
+                data, _ = stream.read(chunk_frames)
+                raw = bytes(data)
+                chunks.append(raw)
+                rms = _pcm_rms(raw)
+                if idx < 3 and not speech_detected:
+                    ambient = ((ambient * idx) + rms) / (idx + 1)
+                threshold = max(250.0, ambient * 2.2)
+                now = time.monotonic()
+                if rms >= threshold:
+                    speech_detected = True
+                    last_speech = now
+                if speech_detected and now - last_speech >= 1.2:
+                    break
+                if not speech_detected and now - started >= 6.0:
+                    break
+    except Exception as error:
+        raise OSError(str(error)) from error
+
+    if not speech_detected:
+        return ""
+    pcm = b"".join(chunks)
+    recognizer = sr.Recognizer()
+    try:
+        return recognizer.recognize_google(sr.AudioData(pcm, sample_rate, 2)).strip()
+    except sr.UnknownValueError:
+        return ""
+    except sr.RequestError:
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                temp_path = tmp.name
+            with wave.open(temp_path, "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(sample_rate)
+                wav.writeframes(pcm)
+            return _windows_dictate_file(temp_path)
+        finally:
+            if temp_path:
+                Path(temp_path).unlink(missing_ok=True)
 
 
 def gpu_usage():
