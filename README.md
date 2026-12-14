@@ -76,6 +76,25 @@ General chat uses the local Ollama service on 127.0.0.1:11434. A question
 such as "Is Chrome open?" uses the Windows process list. A running process
 may have no visible window. Voice, browser actions and email are future work.
 
+## Ask for sports in Assistant
+
+Try "fixtures of La Liga today", "live cricket scores", "Bangladesh cricket
+results yesterday", "NBA fixtures tomorrow" or "UCL fixtures 2027-01-19".
+Assistant looks up the requested competition independently of Following only.
+The results are snapshots in Windows local time. Today's listing separates
+next-day kickoffs before 6 AM. Ask again for a fresh score or open Sports
+for automatic refreshes. Double-click a game to open its source if available.
+
+For news, try "badminton news" or "sports news for pickleball". The app
+looks up the sports topic on Google News. For sports without a direct
+scoreboard it labels the headlines separately. Internet access is needed for
+fresh scores, headlines and first-time logo downloads.
+
+Keep team-logos.json beside the Python files. It maps the included fixtures
+to ESPN team logos. Other team images come from the daily scoreboards.
+Badges load as rows become visible, with initials while unavailable.
+Images are cached under %LOCALAPPDATA%\Sayona\team-logos.
+
 ## Weather and saved results
 
 Ask the Assistant for weather or tomorrow's forecast. Dhaka is the default;

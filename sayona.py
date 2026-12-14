@@ -14,6 +14,8 @@ from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 import xml.etree.ElementTree as ET
 
+import sports_assistant as sports_chat
+from team_badges import TeamBadges
 from scoreboards import FEEDS as BOARDS, SPORTS, fetch_board, follows, sport_of, unique_finals
 
 from PySide6.QtCore import QDateTime, QTime, Qt, QTimer, QUrl
@@ -829,7 +831,10 @@ class Sayona(QWidget):
         assistant_layout.addWidget(access_note)
         self.conversation = ScrollList()
         self.conversation.setWordWrap(True)
+        self.conversation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.conversation.itemActivated.connect(self.open_sports_link)
         self.conversation.addItem('Sayona · Try "What apps are running?" or "Is Chrome open?"')
+        self.conversation.addItem('Sports · Try "Fixtures of La Liga today" or "Live cricket scores". Double-click a match or headline to open its source.')
         assistant_layout.addWidget(self.conversation)
         self.command = QLineEdit()
         self.command.setPlaceholderText("Message Sayona · Ollama runs locally")
@@ -873,6 +878,7 @@ class Sayona(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(1000)
+        self.badges = TeamBadges(self, db, DATA / "team-logos")
         self.save_completed_games(bundled_football_results())
         self.bundled_fixtures = bundled_sports_fixtures()
         self.render_sports_news()
@@ -927,6 +933,21 @@ class Sayona(QWidget):
         if apps is not None:
             self.assistant_pending = (None, self.pool.submit(running_app_answer, apps))
             return
+        query = sports_chat.parse_query(prompt, datetime.now().date())
+        if query:
+            self.command.setPlaceholderText(f"Checking {query.label}…")
+            # Only reuse boards fetched in the last 45 seconds. Never send a
+            # question, dashboard context or chat history to the score service.
+            checked = {key for key, stamp in self.board_checked.items()
+                       if time.time() - stamp < 45 and key not in self.board_errors}
+            if query.mode == "invalid":
+                job = self.pool.submit(str, "Please use a valid date, for example 2026-12-14.")
+            elif query.mode == "news" or not query.feeds():
+                job = self.pool.submit(headlines, {"Google News": google_sports_news(query.news_topic())})
+            else:
+                job = self.pool.submit(sports_chat.retrieve, query, checked)
+            self.assistant_pending = (query, job)
+            return
         headline = self.news.item(0)
         context = (
             f"Latest headline: {headline.text().splitlines()[0] if headline else 'Unavailable'}\n"
@@ -956,6 +977,29 @@ class Sayona(QWidget):
             {"role": "user", "content": prompt},
         ])
 
+    def sports_reply(self, query, result):
+        if query.mode == "invalid":
+            return result, []
+        if query.mode == "news" or not query.feeds():
+            articles, errors = result
+            saved = self.db.execute("""
+                SELECT title,link,source,published FROM sports_articles
+                WHERE published_at >= ? ORDER BY published_at DESC
+            """, (time.time() - 14 * 86400,)).fetchall()
+            return sports_chat.news_lines(query, articles, saved, errors)
+        fresh, failures = result
+        now = datetime.now().astimezone()
+        current = [row for key, rows in self.board_live.items()
+                   if time.time() - self.board_checked.get(key, 0) < 45 for row in rows]
+        days = min(RESULT_DAYS, max(1, (now.date() - query.start).days + 2))
+        saved = [*self.bundled_fixtures, *self.cached_upcoming_games(now),
+                 *self.completed_games(days), *current]
+        if fresh:
+            self.badges.remember(fresh)
+            self.save_completed_games(fresh)
+            self.cache_upcoming_games(fresh)
+        return sports_chat.match_lines(query, fresh, saved, failures, now)
+
     def finish_assistant_reply(self):
         if self.assistant_pending is None:
             return
@@ -963,19 +1007,31 @@ class Sayona(QWidget):
         if not future.done():
             return
         self.assistant_pending = None
+        lines = []
         try:
             answer = future.result()
+            if isinstance(prompt, sports_chat.Query):
+                answer, lines = self.sports_reply(prompt, answer)
         except Exception:
             answer = "I couldn't finish that check. Try again."
         self.show_apps.setEnabled(True)
         # App snapshots are displayed in this session only, outside Ollama history.
-        if prompt is not None:
+        if isinstance(prompt, str):
             self.chat_history = self.chat_history[-8:] + [
                 {"role": "user", "content": prompt},
                 {"role": "assistant", "content": answer},
             ]
-        self.conversation.addItem(f"Sayona · {answer}")
-        self.conversation.scrollToBottom()
+        header = QListWidgetItem(f"Sayona · {answer}")
+        self.conversation.addItem(header)
+        for text, url, *match in lines:
+            item = QListWidgetItem(text)
+            if match:
+                self.badges.mark(item, match[0])
+            if url.startswith(("https://", "http://")):
+                item.setData(Qt.ItemDataRole.UserRole, url)
+                item.setToolTip("Double-click to open the source")
+            self.conversation.addItem(item)
+        self.conversation.scrollToItem(header, QAbstractItemView.ScrollHint.PositionAtTop)
         self.command.setEnabled(True)
         self.command.setPlaceholderText("Message Sayona · Ollama runs locally")
         if self.navigation.currentItem().text() == "Assistant":
@@ -1254,6 +1310,7 @@ class Sayona(QWidget):
                         (*r[:3], "Awaiting update", *r[4:]) for r in rows
                         if r[6] == "pre" and 0 <= time.time() - r[0].timestamp() < 6 * 3600
                     ]
+                self.badges.remember(rows)
                 self.save_completed_games(rows)
                 self.cache_upcoming_games(rows)
                 if jobs is self.archive_jobs:
@@ -1463,6 +1520,7 @@ class Sayona(QWidget):
                 item.setToolTip(text)
                 if state == "in":
                     item.setForeground(QColor("#a8efda"))
+                self.badges.mark(item, row)
                 self.matches.addItem(item)
         self.more_results.setVisible(mode == "Results" and count > self.result_limit)
         self.matches.doItemsLayout()
@@ -1663,6 +1721,7 @@ def main():
         window.show()
         app.exec()
         window.timer.stop()
+        window.badges.close()
         window.pool.shutdown(wait=False, cancel_futures=True)
         window.board_pool.shutdown(wait=False, cancel_futures=True)
         window.history_pool.shutdown(wait=False, cancel_futures=True)

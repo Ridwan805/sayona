@@ -137,12 +137,28 @@ def parse_event(feed, league, event):
     return kickoff, name, title, detail, score, link if link.startswith("https://") else "", state
 
 
+def team_key(name):
+    text = unicodedata.normalize("NFKD", name.casefold().replace("ø", "o"))
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+class BoardRows(list):
+    """Keep badge metadata separate from the seven saved game fields."""
+    def __init__(self):
+        super().__init__()
+        self.logos = {}
+
+    def extend(self, rows):
+        self.logos.update(getattr(rows, "logos", {}))
+        super().extend(rows)
+
+
 def parse_board(feed, data):
     sport = next((s for s in data["sports"] if isinstance(s, dict)
                   and s.get("slug") == feed.split("/")[0]), None)
     if sport is None:
         raise ValueError("Unexpected scoreboard")
-    rows = []
+    rows = BoardRows()
     for league in sport.get("leagues") or []:
         if not isinstance(league, dict):
             continue
@@ -153,6 +169,12 @@ def parse_board(feed, data):
                 continue
             if row:
                 rows.append(row)
+                for team in event.get("competitors") or []:
+                    if not isinstance(team, dict):
+                        continue
+                    name, url = team.get("displayName"), team.get("logo")
+                    if isinstance(name, str) and isinstance(url, str) and url.startswith("https://a.espncdn.com/i/teamlogos/"):
+                        rows.logos[FEEDS[feed], team_key(name)] = url
     return rows
 
 
