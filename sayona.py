@@ -591,9 +591,13 @@ class Sayona(QWidget):
         sports_heading_row.addWidget(preferences_toggle)
         matches_column.addLayout(sports_heading_row)
         self.sports_view = QComboBox()
-        self.sports_view.addItems(["Upcoming", "Live", "Results"])
+        self.sports_view.addItems(["Results", "Upcoming", "Live"])
         self.sports_view.currentTextChanged.connect(self.change_sports_view)
         matches_column.addWidget(self.sports_view)
+        self.results_scope = QComboBox()
+        self.results_scope.addItems(["All saved results", "Followed competitions and teams"])
+        self.results_scope.currentTextChanged.connect(lambda _: self.show_sports(*self.sports_cache))
+        matches_column.addWidget(self.results_scope)
         picker_header = QHBoxLayout()
         picker_label = QLabel("Competitions")
         picker_header.addWidget(picker_label, 1)
@@ -746,6 +750,7 @@ class Sayona(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(1000)
         self.save_completed_games(bundled_football_results())
+        self.show_sports(*self.sports_cache)
         self.render_news()
         self.render_tasks()
         self.home_pc.setText("Checking Windows activity…")
@@ -1053,7 +1058,7 @@ class Sayona(QWidget):
                   for kickoff, competition, title, status, score, link, state in matches
                   if state == "post"])
 
-    def completed_games(self):
+    def completed_games(self, followed_only=True):
         selected = self.preference("sports_competitions", DEFAULT_SPORTS).split("|")
         cutoff = datetime.combine(datetime.now().date() - timedelta(days=RESULT_DAYS - 1), datetime.min.time())
         return [
@@ -1061,7 +1066,7 @@ class Sayona(QWidget):
             for kickoff, competition, title, status, score, link in self.db.execute(
                 "SELECT kickoff,competition,title,status,score,link FROM completed_games WHERE kickoff>=? AND score<>'' ORDER BY kickoff DESC",
                 (cutoff.timestamp(),)
-            ) if competition in selected
+            ) if not followed_only or competition in selected
         ]
 
     def show_sports(self, matches, articles, errors):
@@ -1074,8 +1079,11 @@ class Sayona(QWidget):
         followed = [row for row in matches if not terms or any(term in row[2].casefold() for term in terms)]
         live = [row for row in followed if row[6] == "in"]
         upcoming = [row for row in followed if row[6] == "pre" and row[0].date() >= today]
-        results = [row for row in self.completed_games()
-                   if not terms or any(term in row[2].casefold() for term in terms)]
+        self.results_scope.setVisible(mode == "Results")
+        followed_only = self.results_scope.currentIndex() == 1
+        results = [row for row in self.completed_games(followed_only) if (
+            not followed_only or not terms or any(term in row[2].casefold() for term in terms)
+        )]
         featured = next(iter(live or upcoming), None)
         self.home_sports.setText(
             f"{featured[2]}\n{featured[4] or featured[0].strftime('%a, %d %b · %I:%M %p')}"
@@ -1101,14 +1109,14 @@ class Sayona(QWidget):
             if mode == "Results":
                 if self.history_pending:
                     message = "Loading results for the last 90 days…"
-                elif not self.preference("sports_competitions", DEFAULT_SPORTS):
+                elif followed_only and not self.preference("sports_competitions", DEFAULT_SPORTS):
                     message = "Select competitions in Preferences and click Save & refresh."
-                elif terms:
+                elif followed_only and terms:
                     message = "No saved results match your team filter. Clear it and click Save & refresh to see all results."
                 elif self.history_errors:
                     message = "Could not download all results. Click Save & refresh to retry."
                 else:
-                    message = "No final scores were returned for the followed competitions in the last 90 days."
+                    message = "No saved final scores in this view for the last 90 days."
                 self.matches.addItem(message)
             else:
                 self.matches.addItem(f"No matching {mode.lower()} events returned.")
@@ -1245,7 +1253,7 @@ class Sayona(QWidget):
         self.poll_sports_history()
         sports_visible = self.isVisible() and self.tabs.currentWidget() in (self.sports_tab, self.tabs.widget(0))
         self.refresh_sports(interval=60 if sports_visible else 300)
-        if sports_visible:
+        if self.isVisible() and self.tabs.currentWidget() is self.sports_tab:
             self.refresh_sports_history()
         if self.tray.supportsMessages():
             due = self.db.execute(
