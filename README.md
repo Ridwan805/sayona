@@ -43,11 +43,23 @@ published within six hours after each feed has established its baseline.
 
 ## Sports
 
-Open Sports and click entries in the competition list to select or deselect them. Optionally enter team or event names separated by commas.
-Save & refresh applies the preferences. Fixtures show seven days in Windows local
-time. While the tab is open the app checks the public ESPN scoreboards about once
-a minute. Sports headlines come from BBC Sport or ESPN, depending on the selection.
+Open Sports to see Today, including live games and matches scheduled or finished
+in Windows local time. Live also includes multi-day events already in progress.
+Select Cricket, Football, NFL or More sports. For cricket, use All competitions
+to switch between international and domestic matches. Search by team or
+tournament and double-click a match to open its scorecard when available.
 
+Click competitions in Preferences and use Save & refresh for Following only.
+Choosing a sport resets the search and shows all competitions in that sport.
+Existing saved preferences remain available. Drag the dividers to resize panels.
+
+Sayona uses public ESPN daily scoreboards, including concurrent international
+and domestic cricket series and football tournaments. Coverage and timing vary.
+Feeds with live events are checked about every 45 seconds while Briefing or
+Sports is visible. Other scoreboards are checked every two minutes, or every
+five minutes when the app is in the background. Refresh scores retries now.
+Headlines refresh separately every five minutes from BBC, ESPN, Google News
+and other RSS feeds. No API key is required.
 
 ## Dashboard redesign
 
@@ -73,10 +85,13 @@ them locally so scores remain visible in Results without a fresh response.
 
 ## Results history
 
-Sports > Results fetches available completed scores from the last 90 days
-and saves them locally. Save & refresh reapplies filters and retries the
-history download. Premier League and La Liga can use OpenFootball when
-ESPN returns no completed scores.
+Sports > Results shows up to 90 days of saved finals. While open, this view
+downloads older results one day at a time, newest first. Select a sport to
+load its history. All sports backfills cricket, football, the NFL and followed
+sports. Premier League and La Liga can also use OpenFootball if ESPN fails.
+Upcoming fetches the next six days in addition to today's remaining fixtures.
+Keep scoreboards.py alongside sayona.py. Run python -m unittest test_scoreboards
+to test the scoreboard parser without network access.
 
 
 ## Included football history
@@ -88,10 +103,9 @@ Follow both competitions and clear the team filter to see all their scores.
 
 ## Sports refresh and offline results
 
-Sayona checks your followed competitions at launch and after sleep. It
-refreshes approximately every minute while Briefing or Sports is visible,
-and every five minutes in the background. Unavailable feeds retry
-automatically. Offline, open Sports > Results to see saved finals.
+Sayona checks all supported scoreboards at launch and after sleep. Failed
+feeds retry automatically. Offline, open Results or Upcoming to see saved
+finals and fixtures. Live scores require a working internet connection.
 
 The included archive also covers La Liga, including Real Madrid 5–0 Osasuna
 on 13 December 2026. Select La Liga in Sports > Preferences and click

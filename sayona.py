@@ -14,6 +14,8 @@ from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 import xml.etree.ElementTree as ET
 
+from scoreboards import FEEDS as BOARDS, SPORTS, fetch_board, follows, sport_of, unique_finals
+
 from PySide6.QtCore import QDateTime, QTime, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QIcon, QPainter, QPixmap, QRadialGradient, QColor
 from PySide6.QtWidgets import (
@@ -26,32 +28,7 @@ FEEDS = {
     "BBC World": "https://feeds.bbci.co.uk/news/world/rss.xml",
     "Al Jazeera": "https://www.aljazeera.com/xml/rss/all.xml",
 }
-DEFAULT_SPORTS = "Premier League|La Liga|UEFA Champions League"
-SPORTS = {
-    "FIFA World Cup": "soccer/fifa.world",
-    "FIFA Women's World Cup": "soccer/fifa.wwc",
-    "World Cup Qualifiers": "soccer/fifa.worldq",
-    "International Friendlies": "soccer/fifa.friendly",
-    "Women's International Friendlies": "soccer/fifa.friendly.w",
-    "Men's Olympic Football": "soccer/fifa.olympics",
-    "Women's Olympic Football": "soccer/fifa.w.olympics",
-    "UEFA Champions League": "soccer/uefa.champions",
-    "Premier League": "soccer/eng.1",
-    "La Liga": "soccer/esp.1",
-    "ICC Men's T20 World Cup": "cricket/8604",
-    "IPL": "cricket/8048",
-    "ATP Tour": "tennis/atp",
-    "WTA Tour": "tennis/wta",
-    "Formula 1": "racing/f1",
-    "PGA Tour": "golf/pga",
-    "LPGA Tour": "golf/lpga",
-    "UFC": "mma/ufc",
-    "NBA": "basketball/nba",
-    "WNBA": "basketball/wnba",
-    "NHL": "hockey/nhl",
-    "MLB": "baseball/mlb",
-    "NFL": "football/nfl",
-}
+DEFAULT_SPORTS = "Cricket|Premier League|La Liga|UEFA Champions League|FA Cup|International Friendlies|NFL"
 SPORT_NEWS = {
     "soccer": ("BBC Football", "https://feeds.bbci.co.uk/sport/football/rss.xml"),
     "cricket": ("BBC Cricket", "https://feeds.bbci.co.uk/sport/cricket/rss.xml"),
@@ -201,15 +178,29 @@ def headlines(feeds=FEEDS):
     rows, errors = [], []
     for source, url in feeds.items():
         try:
-            with urlopen(url, timeout=8) as response:
+            with urlopen(url, timeout=14 if source == "Google News" else 8) as response:
                 root = ET.fromstring(response.read(2_000_000))
             for item in root.findall("./channel/item")[:12]:
                 title, link = item.findtext("title"), item.findtext("link", "")
                 if title and link.startswith(("https://", "http://")):
-                    rows.append((title, link, source, item.findtext("pubDate", "")))
-        except (OSError, ET.ParseError) as error:
+                    publisher = item.findtext("source") if source == "Google News" else None
+                    rows.append((title, link, publisher or source, item.findtext("pubDate", "")))
+        except (OSError, ET.ParseError, ValueError) as error:
             errors.append(f"{source}: {error}")
     return rows, errors
+
+
+def google_sports_news(query):
+    return "https://news.google.com/rss/search?" + urlencode({
+        "q": query + " when:2d", "hl": "en", "gl": "BD", "ceid": "BD:en",
+    })
+
+
+for group, query in {
+    "Cricket": "cricket", "Football": 'soccer OR "Premier League" OR "Champions League" OR "La Liga" OR "FA Cup"',
+    "American football": "NFL", "Other sports": "sports",
+}.items():
+    SPORT_NEWS_GROUPS[group]["Google News"] = google_sports_news(query)
 
 
 def sports_headlines():
@@ -218,7 +209,11 @@ def sports_headlines():
         jobs = {pool.submit(headlines, {source: url}): category
                 for category, feeds in SPORT_NEWS_GROUPS.items() for source, url in feeds.items()}
         for job in concurrent.futures.as_completed(jobs):
-            rows, failures = job.result()
+            try:
+                rows, failures = job.result()
+            except Exception as error:
+                errors.append(f"{jobs[job]}: {error}")
+                continue
             errors.extend(failures)
             for title, link, source, published in rows:
                 try:
@@ -227,68 +222,6 @@ def sports_headlines():
                     published_at = time.time()
                 articles.append((jobs[job], title, link, source, published, published_at))
     return articles, errors
-
-
-def competition_data(name, start, end):
-    rows, errors = [], []
-    path = SPORTS[name]
-    intervals = (
-        sorted({start.strftime("%Y"), (end - timedelta(days=1)).strftime("%Y")})
-        if path.startswith("cricket/") else
-        [f"{start - timedelta(days=1):%Y%m%d}-{end:%Y%m%d}"]
-    )
-    for interval in intervals:
-        url = f"https://site.api.espn.com/apis/site/v2/sports/{path}/scoreboard?dates={interval}&limit=500"
-        try:
-            with urlopen(url, timeout=6) as response:
-                payload = json.load(response)
-            for event in payload["events"]:
-                kickoff = datetime.fromisoformat(event["date"]).astimezone()
-                contest = next(iter(event.get("competitions", [])), {})
-                status = contest.get("status", event.get("status", {})).get("type", {})
-                state = status.get("state", "")
-                if not (start <= kickoff.date() < end or state == "in"):
-                    continue
-                scores = []
-                for team in contest.get("competitors", []):
-                    score = team.get("score")
-                    if isinstance(score, dict):
-                        score = score.get("displayValue", score.get("value"))
-                    if score is not None:
-                        label = team.get("team", {}).get("abbreviation", "")
-                        scores.append(f"{label} {score}".strip())
-                detail = status.get("shortDetail") or status.get("description") or "Time/status pending"
-                if state == "pre" and detail.lower() != "time tbd":
-                    detail = "Scheduled"
-                if state == "in":
-                    detail = f"LIVE · {detail}"
-                link = next((item["href"] for item in event.get("links", [])
-                             if item.get("href", "").startswith("https://")), "")
-                rows.append((kickoff, name, event["name"], detail, "  |  ".join(scores), link, state))
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            errors.append(f"{name}: {error}")
-    return rows, errors
-
-
-def recent_competition_data(name, start, end):
-    rows, errors = competition_data(name, start, end)
-    if name in FOOTBALL_HISTORY and not any(row[6] == "post" and row[4] for row in rows):
-        finals, archive_errors = openfootball_history(name, start, min(datetime.now().date(), end))
-        return rows + finals, errors + archive_errors
-    return rows, errors
-
-
-def sports_data(competitions, start):
-    end = start + timedelta(days=7)
-    start -= timedelta(days=7)
-    rows, errors = [], []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        requests = [pool.submit(recent_competition_data, name, start, end) for name in competitions]
-        for request in concurrent.futures.as_completed(requests):
-            matches, failures = request.result()
-            rows.extend(matches)
-            errors.extend(failures)
-    return sorted(set(rows)), [], errors
 
 
 RESULT_DAYS = 90
@@ -357,25 +290,6 @@ def openfootball_history(name, start, today):
             fallback_errors.append(f"{name} history fallback: {error}")
     return sorted(set(finals)), fallback_errors
 
-
-
-def competition_history(name, today):
-    start = today - timedelta(days=RESULT_DAYS - 1)
-    end = today + timedelta(days=1)
-    finals, errors = [], []
-    if name in FOOTBALL_HISTORY:
-        finals, errors = openfootball_history(name, start, today)
-        if finals:
-            return finals, errors
-    windows = [(start, end)] if SPORTS[name].startswith("cricket/") else [
-        (start + timedelta(days=offset), min(start + timedelta(days=offset + 14), end))
-        for offset in range(0, RESULT_DAYS, 14)
-    ]
-    for first, last in reversed(windows):
-        rows, failures = competition_data(name, first, last)
-        finals.extend(row for row in rows if row[6] == "post" and row[4])
-        errors.extend(failures)
-    return sorted(set(finals)), list(dict.fromkeys(errors))
 
 
 def pc_updates():
@@ -460,22 +374,31 @@ class Sayona(QWidget):
         self.pending = None
         self.assistant_pending = None
         self.chat_history = []
-        self.sports_pending = None
+        self.board_pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+        self.board_jobs = {}
+        self.board_checked = {}
+        self.board_errors = {}
+        self.board_live = {}
+        self.awaiting_start = {}
+        self.archive_jobs = {}
+        self.db.execute("""CREATE TABLE IF NOT EXISTS scoreboard_checks (
+            feed TEXT, day TEXT, checked REAL, PRIMARY KEY(feed, day))""")
+        with self.db:
+            self.db.execute("DELETE FROM scoreboard_checks WHERE checked < ?", (time.time() - 86400,))
+        self.archive_checked = {
+            (feed, datetime.fromisoformat(day).date()): checked
+            for feed, day, checked in self.db.execute("SELECT feed,day,checked FROM scoreboard_checks")
+        }
+        self.fallback_checked = set()
+        self.archive_errors = {}
         self.sports_news_pending = None
         self.sports_news_last = 0
-        self.history_pending = {}
-        self.history_pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
-        self.history_deadline = 0
-        self.history_key = None
-        self.history_retry_at = 0
-        self.history_errors = []
-        self.sports_last = 0
+        self.history_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
         self.last_tick = time.time()
         self.last_refresh = 0
         self.setWindowTitle("Sayona")
         self.resize(1100, 690)
         self.setWindowIcon(sayona_icon())
-        self.sports_cache = ([], [], [])
         self.setObjectName("sayona")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet("""
@@ -645,30 +568,54 @@ class Sayona(QWidget):
         preferences_title.setObjectName("sectionHeading")
         sports_layout.addWidget(preferences_title)
         self.competition_search = QLineEdit()
-        self.competition_search.setPlaceholderText("Find a competition")
+        self.competition_search.setPlaceholderText("Find a sport or competition")
         sports_layout.addWidget(self.competition_search)
         sports_heading_row = QHBoxLayout()
         sports_title = QLabel("Sports")
         sports_title.setObjectName("sectionHeading")
         sports_heading_row.addWidget(sports_title, 1)
+        refresh_scores = QPushButton("Refresh scores")
+        refresh_scores.clicked.connect(self.retry_scores)
+        sports_heading_row.addWidget(refresh_scores)
         preferences_toggle = QPushButton("Preferences")
         preferences_toggle.setCheckable(True)
         preferences_toggle.setChecked(True)
         preferences_toggle.toggled.connect(preferences.setVisible)
         sports_heading_row.addWidget(preferences_toggle)
         matches_column.addLayout(sports_heading_row)
+        categories = QHBoxLayout()
+        self.sport_category = "All sports"
+        self.sport_buttons = {}
+        for label in ("All sports", "Cricket", "Football", "NFL"):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setChecked(label == self.sport_category)
+            button.clicked.connect(lambda _, category=label: self.select_sport(category))
+            categories.addWidget(button)
+            self.sport_buttons[label] = button
+        self.more_sports = QComboBox()
+        self.more_sports.addItems(["More sports", *sorted(set(BOARDS.values()) - self.sport_buttons.keys())])
+        self.more_sports.activated.connect(lambda i: self.select_sport(
+            self.more_sports.itemText(i) if i else "All sports"))
+        categories.addWidget(self.more_sports, 1)
+        matches_column.addLayout(categories)
+        views = QHBoxLayout()
         self.sports_view = QComboBox()
-        self.sports_view.addItems(["Results", "Upcoming", "Live"])
+        self.sports_view.addItems(["Today", "Live", "Upcoming", "Results"])
+        self.sports_view.setAccessibleName("Match view")
+        self.sports_scope = QComboBox()
+        self.sports_scope.setAccessibleName("Competition filter")
+        self.sports_scope.addItems(["All competitions", "Following only"])
         self.sports_view.currentTextChanged.connect(self.change_sports_view)
-        matches_column.addWidget(self.sports_view)
-        self.results_scope = QComboBox()
-        self.results_scope.addItems(["All saved results", "Followed competitions and teams"])
-        self.fixtures_scope = QComboBox()
-        self.fixtures_scope.addItems(["All available fixtures", "Followed competitions and teams"])
-        self.fixtures_scope.currentTextChanged.connect(lambda _: self.show_sports(*self.sports_cache))
-        matches_column.addWidget(self.fixtures_scope)
-        self.results_scope.currentTextChanged.connect(lambda _: self.show_sports(*self.sports_cache))
-        matches_column.addWidget(self.results_scope)
+        self.sports_scope.currentTextChanged.connect(self.change_sports_view)
+        views.addWidget(self.sports_view)
+        views.addWidget(self.sports_scope)
+        self.match_search = QLineEdit()
+        self.match_search.setPlaceholderText("Team or tournament")
+        self.match_search.setClearButtonEnabled(True)
+        self.match_search.textChanged.connect(lambda _: self.show_sports())
+        views.addWidget(self.match_search, 1)
+        matches_column.addLayout(views)
         picker_header = QHBoxLayout()
         picker_label = QLabel("Competitions")
         picker_header.addWidget(picker_label, 1)
@@ -711,10 +658,10 @@ class Sayona(QWidget):
         )
         sports_controls = QVBoxLayout()
         self.sports_filter = QLineEdit(self.preference("sports_teams"))
-        self.sports_filter.setPlaceholderText("Filter teams or events")
+        self.sports_filter.setPlaceholderText("Teams for Following only")
         self.sports_filter.setToolTip("Separate team or event names with commas.")
         sports_controls.addWidget(self.sports_filter, 1)
-        sports_save = QPushButton("Save & refresh")
+        sports_save = QPushButton("Save && refresh")
         sports_save.clicked.connect(self.save_sports)
         sports_controls.addWidget(sports_save)
         footer_layout.addLayout(sports_controls)
@@ -726,27 +673,46 @@ class Sayona(QWidget):
 
         self.matches = ScrollList()
         self.matches.setWordWrap(True)
+        self.matches.setStyleSheet("QListWidget::item {padding: 6px 5px}")
+        self.matches.setMinimumHeight(95)
+        self.matches.setAccessibleName("Sports scores and schedule")
         self.matches.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content_split = QSplitter(Qt.Orientation.Vertical)
         content_split.setChildrenCollapsible(False)
         matches_column.addWidget(content_split, 1)
-        content_split.addWidget(self.matches)
+        match_list = QWidget()
+        match_layout = QVBoxLayout(match_list)
+        match_layout.setContentsMargins(0, 0, 0, 0)
+        match_layout.addWidget(self.matches)
+        self.result_limit = 250
+        self.more_results = QPushButton("Show more results")
+        self.more_results.clicked.connect(self.expand_results)
+        match_layout.addWidget(self.more_results)
+        content_split.addWidget(match_list)
         news_panel = QWidget()
         news_layout = QVBoxLayout(news_panel)
         news_layout.setContentsMargins(0, 0, 0, 0)
-        news_layout.addWidget(QLabel("Sports headlines"))
+        news_header = QHBoxLayout()
+        news_header.addWidget(QLabel("Headlines"))
+        news_layout.addLayout(news_header)
         self.sports_news_filter = QComboBox()
         self.sports_news_filter.addItems(["All sports", *SPORT_NEWS_GROUPS])
         self.sports_news_filter.setCurrentText(self.preference("sports_news_category", "All sports"))
-        news_layout.addWidget(self.sports_news_filter)
+        news_header.addWidget(self.sports_news_filter, 1)
         self.sports_news_status = QLabel()
-        news_layout.addWidget(self.sports_news_status)
+        self.sports_news_status.setWordWrap(True)
+        news_header.addWidget(self.sports_news_status)
         self.sports_news = ScrollList()
         self.sports_news.setWordWrap(True)
+        self.sports_news.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sports_news.setMinimumHeight(62)
+        self.sports_news.setStyleSheet("QListWidget::item {padding: 5px}")
         news_layout.addWidget(self.sports_news)
         self.sports_news_filter.currentTextChanged.connect(self.change_sports_news)
         content_split.addWidget(news_panel)
-        content_split.setSizes([380, 150])
+        content_split.setStretchFactor(0, 1)
+        content_split.setStretchFactor(1, 0)
+        content_split.setSizes([360, 136])
         for splitter, preference in (
             (sports_split, "sports_panel_sizes"),
             (picker_split, "competition_panel_sizes"),
@@ -858,7 +824,6 @@ class Sayona(QWidget):
         self.timer.start(1000)
         self.save_completed_games(bundled_football_results())
         self.bundled_fixtures = bundled_sports_fixtures()
-        self.show_sports(*self.sports_cache)
         self.render_sports_news()
         self.refresh_sports_news()
         self.render_news()
@@ -867,6 +832,7 @@ class Sayona(QWidget):
         self.home_sports.setText("Checking followed competitions…")
         self.refresh()
         self.refresh_sports()
+        self.show_sports()
 
     def sync_navigation(self, index):
         for row in range(self.navigation.count()):
@@ -892,7 +858,8 @@ class Sayona(QWidget):
     def filter_competitions(self, query):
         for row in range(self.sports_choices.count()):
             item = self.sports_choices.item(row)
-            item.setHidden(query.strip().casefold() not in item.data(Qt.ItemDataRole.UserRole).casefold())
+            name = item.data(Qt.ItemDataRole.UserRole)
+            item.setHidden(query.strip().casefold() not in f"{SPORTS[name]} {name}".casefold())
 
     def answer_command(self):
         prompt = self.command.text().strip()
@@ -1085,74 +1052,154 @@ class Sayona(QWidget):
             self.set_preference("sports_competitions", "|".join(self.selected_competitions()))
             self.set_preference("sports_teams", self.sports_filter.text().strip())
         self.show_competition_selection()
-        self.sports_last = 0
-        self.history_key = None
-        self.history_retry_at = 0
-        self.history_errors = []
+        self.select_sport("All sports")
+        self.sports_scope.setCurrentIndex(1)
+        self.retry_scores()
+
+    def select_sport(self, category):
+        self.sport_category = category
+        for name, button in self.sport_buttons.items():
+            button.setChecked(name == category)
+        self.more_sports.setCurrentIndex(max(0, self.more_sports.findText(category)))
+        self.sports_scope.blockSignals(True)
+        self.sports_scope.clear()
+        self.sports_scope.addItems(["All competitions", "Following only"])
+        if category == "Cricket":
+            self.sports_scope.addItems(["International", "Domestic"])
+        self.sports_scope.blockSignals(False)
+        self.match_search.clear()
+        self.sports_news_filter.setCurrentText("American football" if category == "NFL" else category)
+        self.change_sports_view()
+
+    def change_sports_view(self, *_):
+        self.result_limit = 250
+        self.matches.scrollToTop()
         self.refresh_sports()
-        self.refresh_sports_history()
+        self.show_sports()
 
-    def change_sports_view(self, mode):
-        if mode == "Results":
-            self.refresh_sports_history()
-        self.show_sports(*self.sports_cache)
+    def retry_scores(self):
+        self.board_checked.clear()
+        self.board_live.clear()
+        self.awaiting_start.clear()
+        for key in self.archive_errors:
+            self.archive_checked.pop(key, None)
+        self.archive_errors.clear()
+        self.fallback_checked.clear()
+        self.sports_news_last = 0
+        self.refresh_sports()
+        self.show_sports()
 
-    def refresh_sports_history(self):
-        if self.sports_view.currentText() != "Results" or self.history_pending:
-            return
+    def followed_names(self):
+        return set(filter(None, self.preference("sports_competitions", DEFAULT_SPORTS).split("|")))
+
+    def active_boards(self):
+        return [feed for feed, category in BOARDS.items()
+                if self.sport_category in ("All sports", category)]
+
+    def refresh_sports(self):
+        # Many US events after midnight here belong to the previous ESPN day.
         today = datetime.now().date()
-        names = tuple(name for name in self.preference("sports_competitions", DEFAULT_SPORTS).split("|")
-                      if name in SPORTS)
-        key = (today, names)
-        if not names:
-            return
-        if self.history_key == key and (not self.history_errors or time.monotonic() < self.history_retry_at):
-            return
-        self.history_key = key
-        self.history_errors = []
-        self.history_deadline = time.monotonic() + 50
-        self.history_pending = {
-            name: self.history_pool.submit(competition_history, name, today) for name in names
-        }
-        self.show_sports(*self.sports_cache)
+        yesterday = today - timedelta(days=1)
+        now = time.time()
+        visible = self.isVisible() and self.tabs.currentWidget() in (self.sports_tab, self.tabs.widget(0))
+        active = self.active_boards()
+        ordered = active + [f for f in BOARDS if f not in active]
+        for key in list(self.board_checked):
+            if key[1] < yesterday:
+                self.board_checked.pop(key)
+                self.board_errors.pop(key, None)
+                self.board_live.pop(key, None)
+                self.awaiting_start.pop(key, None)
+        requests = [(feed, day) for feed in ordered for day in (today, yesterday)]
+        for key in requests:
+            if len(self.board_jobs) >= 6:
+                break
+            if key in self.board_jobs:
+                continue
+            interval = 300
+            if visible:
+                interval = 45 if (self.board_live.get(key) or self.awaiting_start.get(key)
+                                  or key in self.board_errors) else 120
+            if now - self.board_checked.get(key, 0) >= interval:
+                self.board_jobs[key] = self.board_pool.submit(fetch_board, *key)
+        if self.isVisible() and self.tabs.currentWidget() is self.sports_tab:
+            self.refresh_archive(today, active)
 
-    def poll_sports_history(self):
+    def refresh_archive(self, today, active):
+        mode = self.sports_view.currentText()
+        if mode not in ("Results", "Upcoming"):
+            return
+        if mode == "Results":
+            # Backfill the chosen sport or followed sports, newest first. Save each
+            # day independently so a slow or missing day never blocks other scores.
+            if self.sport_category == "All sports":
+                categories = {sport_of(name) for name in self.followed_names()} | {"Cricket", "Football", "NFL"}
+                active = [f for f in active if BOARDS[f] in categories]
+            offsets = range(-2, -RESULT_DAYS, -1)
+        else:
+            offsets = range(1, 7)
+        now = time.time()
+        if mode == "Results" and "soccer" in active and any(
+                k[0] == "soccer" for k in (*self.board_errors, *self.archive_errors)):
+            for name in FOOTBALL_HISTORY:
+                if name not in self.fallback_checked and len(self.archive_jobs) < 2:
+                    self.fallback_checked.add(name)
+                    start = today - timedelta(days=RESULT_DAYS - 1)
+                    self.archive_jobs["soccer", name] = self.history_pool.submit(
+                        openfootball_history, name, start, today)
+        for offset in offsets:
+            day = today + timedelta(days=offset)
+            for feed in active:
+                if all((feed, today - timedelta(days=i)) in self.board_errors for i in (0, 1)):
+                    continue
+                if len(self.archive_jobs) >= 2:
+                    return
+                key = feed, day
+                if key in self.archive_jobs:
+                    continue
+                ttl = 300 if key in self.archive_errors else (3600 if offset > 0 else 86400)
+                if now - self.archive_checked.get(key, 0) < ttl:
+                    continue
+                self.archive_jobs[key] = self.history_pool.submit(fetch_board, feed, day)
+
+    def poll_boards(self):
         changed = False
-        for name, job in list(self.history_pending.items()):
-            if not job.done() and time.monotonic() < self.history_deadline:
-                continue
-            changed = True
-            del self.history_pending[name]
-            if not job.done():
-                job.cancel()
-                self.history_errors.append(f"{name}: history lookup timed out.")
-                continue
-            try:
-                matches, errors = job.result()
-                self.save_completed_games(matches)
-                self.history_errors.extend(errors)
-            except Exception as error:
-                self.history_errors.append(f"{name}: {error}")
+        for jobs, checked, errors in ((self.board_jobs, self.board_checked, self.board_errors),
+                                      (self.archive_jobs, self.archive_checked, self.archive_errors)):
+            for key, job in list(jobs.items()):
+                if not job.done():
+                    continue
+                del jobs[key]
+                changed = True
+                checked[key] = time.time()
+                try:
+                    rows = job.result()
+                    if isinstance(key[1], str):
+                        rows, failures = rows
+                        if failures:
+                            errors[key] = failures[0]
+                        self.save_completed_games(rows)
+                        continue
+                except Exception as error:
+                    errors[key] = f"{BOARDS[key[0]]} ({key[1]}): {error}"
+                    self.board_live.pop(key, None)
+                    self.awaiting_start.pop(key, None)
+                    continue
+                errors.pop(key, None)
+                if jobs is self.board_jobs:
+                    self.board_live[key] = [r for r in rows if r[6] == "in"]
+                    self.awaiting_start[key] = [
+                        (*r[:3], "Awaiting update", *r[4:]) for r in rows
+                        if r[6] == "pre" and 0 <= time.time() - r[0].timestamp() < 6 * 3600
+                    ]
+                self.save_completed_games(rows)
+                self.cache_upcoming_games(rows)
+                if jobs is self.archive_jobs:
+                    with self.db:
+                        self.db.execute("INSERT OR REPLACE INTO scoreboard_checks VALUES (?,?,?)",
+                                        (key[0], key[1].isoformat(), checked[key]))
         if changed:
-            if not self.history_pending and self.history_errors:
-                self.history_retry_at = time.monotonic() + 300
-            self.refresh_sports_history()
-            self.show_sports(*self.sports_cache)
-
-    def refresh_sports(self, interval=60):
-        if self.sports_pending is not None or time.time() - self.sports_last < interval:
-            return
-        selected = self.preference("sports_competitions", DEFAULT_SPORTS).split("|")
-        competitions = [name for name in selected if name in SPORTS]
-        self.sports_last = time.time()
-        if not competitions:
-            self.matches.clear()
-            self.home_sports.setText("Choose competitions in Sports preferences.")
-            self.sports_cache = ([], [], [])
-            self.sports_status.setText("Choose a competition, then save your preferences.")
-            return
-        self.sports_status.setText("Checking scores and fixtures…")
-        self.sports_pending = self.pool.submit(sports_data, competitions, datetime.now().date())
+            self.show_sports()
 
     def refresh_sports_news(self):
         now = time.monotonic()
@@ -1175,6 +1222,8 @@ class Sayona(QWidget):
             ORDER BY published_at DESC LIMIT 250
         """, (category, category)):
             key = title.casefold().strip()
+            if "prediction market" in key or "betting odds" in key:
+                continue
             if key in seen:
                 continue
             seen.add(key)
@@ -1199,8 +1248,8 @@ class Sayona(QWidget):
                 (category,title,link,source,published,published_at) VALUES (?,?,?,?,?,?)
             """, articles)
             self.db.execute("DELETE FROM sports_articles WHERE published_at < ?", (time.time() - 14 * 86400,))
-        self.sports_news_status.setText("Some news feeds unavailable · showing saved headlines"
-                                        if errors else "Sports headlines updated")
+        self.sports_news_status.setText("Partial feed" if errors and articles else
+                                        "Saved news" if errors else f"Updated {datetime.now():%I:%M %p}")
         self.sports_news_status.setToolTip("\n".join(errors))
         self.render_sports_news()
 
@@ -1241,91 +1290,153 @@ class Sayona(QWidget):
                   for kickoff, competition, title, status, score, link, state in matches
                   if state == "post"])
 
-    def completed_games(self, followed_only=True):
-        selected = self.preference("sports_competitions", DEFAULT_SPORTS).split("|")
-        cutoff = datetime.combine(datetime.now().date() - timedelta(days=RESULT_DAYS - 1), datetime.min.time())
+    def completed_games(self, days):
+        cutoff = datetime.combine(datetime.now().date() - timedelta(days=days - 1), datetime.min.time())
         return [
             (datetime.fromtimestamp(kickoff).astimezone(), competition, title, status, score, link, "post")
             for kickoff, competition, title, status, score, link in self.db.execute(
-                "SELECT kickoff,competition,title,status,score,link FROM completed_games WHERE kickoff>=? AND score<>'' ORDER BY kickoff DESC",
-                (cutoff.timestamp(),)
-            ) if not followed_only or competition in selected
+                """SELECT kickoff,competition,title,status,score,link FROM completed_games
+                   WHERE kickoff>=? AND (score<>'' OR status LIKE '%abandoned%' OR status='No result')
+                   ORDER BY kickoff DESC""", (cutoff.timestamp(),)
+            )
         ]
 
-    def show_sports(self, matches, articles, errors):
-        self.matches.clear()
-        terms = [term.strip().casefold() for term in self.preference("sports_teams").split(",") if term.strip()]
-        self.sports_cache = (matches, articles, errors)
-        mode = self.sports_view.currentText()
-        today = datetime.now().date()
-        followed = [row for row in matches if not terms or any(term in row[2].casefold() for term in terms)]
-        live = [row for row in followed if row[6] == "in"]
+    def expand_results(self):
+        self.result_limit += 250
+        self.show_sports()
+
+    def show_sports(self):
         now = datetime.now().astimezone()
-        upcoming_by_event = {}
+        mode = self.sports_view.currentText()
+        selected = self.followed_names()
+        followed_only = self.sports_scope.currentIndex() == 1
+        terms = [part.strip().casefold() for part in self.preference("sports_teams").split(",") if part.strip()]
+        query = self.match_search.text().strip().casefold()
+
+        def matches_filter(row):
+            name, title = row[1:3]
+            if self.sport_category not in ("All sports", sport_of(name)):
+                return False
+            if self.sports_scope.currentIndex() > 1 and not follows(name, {self.sports_scope.currentText() + " Cricket"}):
+                return False
+            text = f"{name} {title}".casefold()
+            if followed_only and (not follows(name, selected) or terms and not any(t in text for t in terms)):
+                return False
+            return query in text
+
+        def identity(row):
+            when, name, title = row[:3]
+            teams = tuple(sorted(re.split(r"\s+(?:vs\.?|at)\s+", title.casefold())))
+            return name, when.date() if sport_of(name) == "Football" else when, teams
+
+        # Prefer the most recent board when a multi-day match appears twice.
+        live_map = {}
+        for key in sorted(self.board_live, key=lambda k: self.board_checked.get(k, 0)):
+            for row in self.board_live[key]:
+                live_map[identity(row)] = row
+        results = {}
+        for row in unique_finals(self.completed_games(RESULT_DAYS if mode == "Results" else 1)):
+            key = identity(row)
+            results.setdefault(key, row)
+            live_map.pop(key, None)
+        upcoming = {}
         for row in [*self.bundled_fixtures, *self.cached_upcoming_games(now)]:
-            kickoff, competition, title, *_ = row
-            if kickoff >= now:
-                teams = tuple(sorted(re.split(r"\s+(?:vs\.?|at)\s+", title.casefold())))
-                upcoming_by_event[competition, kickoff.timestamp(), teams] = row
-        upcoming = sorted(upcoming_by_event.values())
-        if self.fixtures_scope.currentIndex() == 1:
-            selected = self.preference("sports_competitions", DEFAULT_SPORTS).split("|")
-            upcoming = [row for row in upcoming if row[1] in selected
-                        and (not terms or any(term in row[2].casefold() for term in terms))]
-        self.fixtures_scope.setVisible(mode == "Upcoming")
-        self.results_scope.setVisible(mode == "Results")
-        followed_only = self.results_scope.currentIndex() == 1
-        results = [row for row in self.completed_games(followed_only) if (
-            not followed_only or not terms or any(term in row[2].casefold() for term in terms)
-        )]
-        featured = next(iter(live or upcoming), None)
+            key = identity(row)
+            if row[0] >= now and key not in results and key not in live_map:
+                upcoming[key] = row
+        live = sorted(live_map.values(), key=lambda r: (
+            "Stumps" in r[3], not bool(r[4]), not r[1].startswith("International Cricket"), -r[0].timestamp()
+        ))
+        if mode == "Today":
+            for pending in self.awaiting_start.values():
+                for row in pending:
+                    key = identity(row)
+                    if key not in live_map and key not in results:
+                        upcoming[key] = row
+        scheduled = sorted(upcoming.values())
+        featured = next((row for row in live + scheduled if follows(row[1], selected)
+                         and (not terms or any(t in row[2].casefold() for t in terms))), None)
+        featured = featured or next(iter(live or scheduled), None)
         self.home_sports.setText(
-            f"{featured[2]}\n{featured[4] or featured[0].strftime('%a, %d %b · %I:%M %p')}"
-            if featured else "No live or upcoming fixtures returned."
+            f"{featured[2]}\n{featured[4] or (featured[3] if featured[6] == 'in' else featured[0].strftime('%a, %d %b · %I:%M %p'))}"
+            if featured else "Checking sports feeds." if self.board_jobs else "No live or upcoming games available."
         )
-        visible = {"Live": live, "Upcoming": upcoming, "Results": results}[mode]
-        previous_day = None
-        for kickoff, competition, title, status, score, link, _ in visible:
-            if kickoff.date() != previous_day:
-                heading = QListWidgetItem(kickoff.strftime("%A, %d %B"))
-                heading.setFlags(Qt.ItemFlag.NoItemFlags)
-                heading.setForeground(QColor("#adc3ff"))
-                self.matches.addItem(heading)
-                previous_day = kickoff.date()
-            time_prefix = "" if status in {"Final · OpenFootball", "Final · UEFA", "Final · La Liga", "Final · Football Web Pages"} else f"{kickoff:%I:%M %p}   "
-            text = f"{time_prefix}{title}\n{competition} · {status}"
-            if score and status != "Scheduled":
-                text += f" · {score}"
-            item = QListWidgetItem(text)
-            item.setData(Qt.ItemDataRole.UserRole, link)
-            self.matches.addItem(item)
-        if self.matches.count() == 0:
-            if mode == "Results":
-                if self.history_pending:
-                    message = "Loading results for the last 90 days…"
-                elif followed_only and not self.preference("sports_competitions", DEFAULT_SPORTS):
-                    message = "Select competitions in Preferences and click Save & refresh."
-                elif followed_only and terms:
-                    message = "No saved results match your team filter. Clear it and click Save & refresh to see all results."
-                elif self.history_errors:
-                    message = "Could not download all results. Click Save & refresh to retry."
-                else:
-                    message = "No saved final scores in this view for the last 90 days."
-                self.matches.addItem(message)
+
+        sections = []
+        if mode in ("Today", "Live"):
+            sections.append(("Live now", live))
+        if mode in ("Today", "Upcoming"):
+            sections.append(("Today’s schedule" if mode == "Today" else "Upcoming", scheduled))
+        if mode in ("Today", "Results"):
+            sections.append(("Finished today" if mode == "Today" else "Results", results.values()))
+        scroll = self.matches.verticalScrollBar().value()
+        self.matches.clear()
+        count = 0
+        for label, rows in sections:
+            last_heading = None
+            for row in rows:
+                kickoff, competition, title, status, score, link, state = row
+                if mode == "Today" and state != "in" and kickoff.date() != now.date():
+                    continue
+                if not matches_filter(row):
+                    continue
+                count += 1
+                if mode == "Results" and count > self.result_limit:
+                    continue
+                heading = label if mode in ("Today", "Live") else kickoff.strftime("%A, %d %B")
+                if heading != last_heading and label != "Live now":
+                    header = QListWidgetItem(heading)
+                    header.setFlags(Qt.ItemFlag.NoItemFlags)
+                    header.setForeground(QColor("#79e4c3" if state == "in" else "#adc3ff"))
+                    self.matches.addItem(header)
+                    last_heading = heading
+                prefix = "" if state == "in" or status.startswith("Final · ") else f"{kickoff:%I:%M %p}   "
+                text = f"{prefix}{title}\n{competition} · {status}"
+                if state == "in":
+                    text = f"{title}   ·   {status}\n{score or 'Awaiting score'}\n{competition}"
+                elif score:
+                    text += f"\n{score}"
+                item = QListWidgetItem(text)
+                item.setData(Qt.ItemDataRole.UserRole, link)
+                item.setToolTip(text)
+                if state == "in":
+                    item.setForeground(QColor("#a8efda"))
+                self.matches.addItem(item)
+        self.more_results.setVisible(mode == "Results" and count > self.result_limit)
+        self.matches.doItemsLayout()
+        self.matches.verticalScrollBar().setValue(scroll)
+
+        active = self.active_boards()
+        checking = any(k[0] in active for k in self.board_jobs)
+        archive = mode in ("Upcoming", "Results")
+        loading = archive and any(k[0] in active for k in self.archive_jobs)
+        errors = [v for k, v in self.board_errors.items() if k[0] in active]
+        if archive:
+            errors.extend(v for k, v in self.archive_errors.items() if k[0] in active)
+        if not count:
+            if followed_only and not selected:
+                message = "Choose competitions in Preferences or switch to All competitions."
+            elif checking or loading:
+                message = "Checking for matches…"
+            elif errors:
+                message = "Some scores are unavailable. Use Refresh scores to retry."
+            elif query or followed_only:
+                message = "No matching games. Clear the search or switch to All competitions."
+            elif mode == "Live":
+                message = "No games reported live. Choose Today to see fixtures and finals."
             else:
-                self.matches.addItem(f"No matching {mode.lower()} events returned.")
-        status = f"Checked {datetime.now():%I:%M %p} · Windows local time"
+                message = "No games reported for this view."
+            self.matches.addItem(message)
+        parts = [f"{count} game" if count == 1 else f"{count} games", "Last 90 days" if mode == "Results" else "Local time"]
+        checked = max((v for k, v in self.board_checked.items() if k[0] in active and k not in self.board_errors), default=0)
+        if checking or loading:
+            parts.append("Updating…")
+        elif checked:
+            parts.append(f"Checked {datetime.fromtimestamp(checked):%I:%M:%S %p}")
         if errors:
-            status += " · Some sports sources unavailable"
-        if mode == "Results":
-            status = f"Last 90 days · {len(results)} saved results"
-            if self.history_pending:
-                status += " · Loading history…"
-            if self.history_errors:
-                status += " · Some history unavailable"
-            errors = self.history_errors
-        self.sports_status.setText(status)
-        self.sports_status.setToolTip("\n".join(errors))
+            parts.append("Some feeds unavailable")
+        self.sports_status.setText(" · ".join(parts))
+        self.sports_status.setToolTip("\n".join(errors[:12]) or "Double-click a match to open its scorecard.")
 
     def preference(self, key, default=""):
         row = self.db.execute("SELECT value FROM preferences WHERE key=?", (key,)).fetchone()
@@ -1410,7 +1521,11 @@ class Sayona(QWidget):
         if now - self.last_tick > 10:
             self.open()
             self.refresh()
-            self.sports_last = 0
+            self.board_checked.clear()
+            self.board_live.clear()
+            self.awaiting_start.clear()
+            self.sports_news_last = 0
+            self.show_sports()
             self.render_tasks()
         self.last_tick = now
         if now - self.last_refresh >= 900:
@@ -1430,24 +1545,10 @@ class Sayona(QWidget):
             stamp = QDateTime.currentDateTime().toString("HH:mm")
             self.status.setText(f"Checked at {stamp}" + (" · Some news feeds unavailable" if errors else ""))
             self.status.setToolTip("\n".join(errors))
-        if self.sports_pending and self.sports_pending.done():
-            job, self.sports_pending = self.sports_pending, None
-            try:
-                result = job.result()
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                matches, articles, _ = self.sports_cache
-                result = (matches, articles, [str(error)])
-            self.save_completed_games(result[0])
-            self.cache_upcoming_games(result[0])
-            if self.sports_last:
-                self.show_sports(*result)
-        self.poll_sports_history()
+        self.poll_boards()
         self.poll_sports_news()
         self.refresh_sports_news()
-        sports_visible = self.isVisible() and self.tabs.currentWidget() in (self.sports_tab, self.tabs.widget(0))
-        self.refresh_sports(interval=60 if sports_visible else 300)
-        if self.isVisible() and self.tabs.currentWidget() is self.sports_tab:
-            self.refresh_sports_history()
+        self.refresh_sports()
         if self.tray.supportsMessages():
             due = self.db.execute(
                 "SELECT id,title FROM reminders WHERE done=0 AND notified=0 AND due<=? ORDER BY due LIMIT 1",
@@ -1501,6 +1602,7 @@ def main():
         app.exec()
         window.timer.stop()
         window.pool.shutdown(wait=False, cancel_futures=True)
+        window.board_pool.shutdown(wait=False, cancel_futures=True)
         window.history_pool.shutdown(wait=False, cancel_futures=True)
 
 
