@@ -286,10 +286,25 @@ def openfootball_history(name, start, today):
             with urlopen(url, timeout=8) as response:
                 matches = json.load(response)["matches"]
             for match in matches:
-                match_day = datetime.fromisoformat(match["date"])
-                score = match.get("score", {}).get("ft", [])
-                if start <= match_day.date() <= today and len(score) == 2:
-                    title = f"{match['team1']} vs {match['team2']}"
+                if not isinstance(match, dict):
+                    continue
+                day, home, away = (match.get(key) for key in ("date", "team1", "team2"))
+                if not all(isinstance(value, str) and value for value in (day, home, away)):
+                    continue
+                try:
+                    match_day = datetime.fromisoformat(day)
+                except ValueError:
+                    continue
+                score = match.get("score")
+                if isinstance(score, dict):
+                    score = score.get("ft")
+                if (
+                    start <= match_day.date() <= today
+                    and isinstance(score, list)
+                    and len(score) == 2
+                    and all(type(goals) is int and goals >= 0 for goals in score)
+                ):
+                    title = f"{home} vs {away}"
                     finals.append((match_day.astimezone(), name, title, "Final · OpenFootball",
                                    f"{score[0]}–{score[1]}", "", "post"))
         except (OSError, ValueError, KeyError, TypeError) as error:
