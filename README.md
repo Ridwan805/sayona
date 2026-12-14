@@ -8,9 +8,9 @@ Open that folder in PowerShell and run:
     .\.venv\Scripts\python.exe sayona.py
 
 An internet connection is required to install PySide6 and fetch headlines. The
-starter uses BBC World and Al Jazeera feeds. Activate a headline to open it.
+briefing uses BBC World and Al Jazeera feeds. Activate a headline to open it.
 
-## Check the first build
+## Check the installation
 
 1. Open Reminders. Add a task due in one minute, then close the window.
 2. Find Sayona in the Windows tray or hidden icons. Check for the notification
@@ -18,15 +18,15 @@ starter uses BBC World and Al Jazeera feeds. Activate a headline to open it.
 3. Open My PC to check accessible drives and recent Windows system events.
 4. To test sign-in, right-click the tray icon and enable Start at sign-in.
    Sign out and back in. Turn the setting off in the same menu if desired.
-5. Sleep the PC for at least 15 seconds and wake it. This starter detects a
+5. Sleep the PC for at least 15 seconds and wake it. Sayona detects a
    gap in its timer as a signal to reopen and refresh the briefing.
 
 Tasks and cached news are stored under %LOCALAPPDATA%\Sayona. Exiting from
 the tray stops background checks. Missed reminders can appear after relaunch.
 
-This starter includes one-time reminders and a cached headline list.
-Since-last-briefing filtering, breaking-event alerts, recurring reminders,
-voice commands, live traffic and YouTube are future build stages.
+Keep theme.qss, design.py and desktop.py with the other application files.
+When switching versions, right-click Sayona in the Windows tray and choose
+Quit before launching the updated copy. Closing the main window hides it.
 
 ## Scheduling
 
@@ -49,6 +49,11 @@ Select Cricket, Football, NFL or More sports. For cricket, use All competitions
 to switch between international and domestic matches. Search by team or
 tournament and double-click a match to open its scorecard when available.
 
+Click a future game's bell to schedule a reminder. A filled bell means it is
+saved. Click again to cancel, or edit it under Reminders. Settings controls
+the lead time for new reminders. If that time has passed, the reminder fires
+at kickoff. A reminder keeps its saved time if a fixture is later changed.
+
 Click competitions in Preferences and use Save & refresh for Following only.
 Choosing a sport resets the search and shows all competitions in that sport.
 Existing saved preferences remain available. Drag the dividers to resize panels.
@@ -61,7 +66,7 @@ five minutes when the app is in the background. Refresh scores retries now.
 Headlines refresh separately every five minutes from BBC, ESPN, Google News
 and other RSS feeds. No API key is required.
 
-## Dashboard redesign
+## Desktop dashboard
 
 Use the sidebar to switch between Briefing, Sports, Reminders, My PC,
 News Alerts, and Assistant. The Assistant reads the app's loaded information
@@ -74,7 +79,18 @@ Results, and a searchable competition list under Preferences.
 Start Ollama with qwen2.5:3b already installed, then open the Assistant tab.
 General chat uses the local Ollama service on 127.0.0.1:11434. A question
 such as "Is Chrome open?" uses the Windows process list. A running process
-may have no visible window. Voice, browser actions and email are future work.
+may have no visible window. The microphone button starts one Windows
+dictation attempt. Review the recognized words before sending them. Dictation
+needs an installed Windows speech recognizer and microphone permission.
+
+In Settings, change the greeting, animation, spoken replies, match reminder
+timing or the road destination. Road traffic opens directions in Google Maps.
+Enable the floating assistant to chat with the main window hidden. Drag the
+orb to move it, click to chat, and use its bell for recent notifications.
+
+My PC samples CPU, memory and GPU while the page is visible. Hardware counters
+and Windows events depend on Windows permissions and driver support. Check
+open apps takes a snapshot of app names and keeps it for this session only.
 
 ## Ask for sports in Assistant
 

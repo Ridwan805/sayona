@@ -1,0 +1,61 @@
+QWidget {color:#f1f5f9;font-family:"Segoe UI";font-size:14px}
+QWidget#sayona,QWidget#floatingChat,QDialog {background:#0B101D}
+QWidget#rail {background:#0e1423;border-right:1px solid #263047}
+QWidget#card,QWidget#quickBriefing,QWidget#summaryCard {background:#121a2b;border:1px solid #2a354c;border-radius:12px}
+QWidget#composer {background:#101828;border:1px solid #7775cb;border-radius:13px}
+QLabel#title {font-size:32px;font-weight:700;letter-spacing:-1px}
+QLabel#brand {font-size:25px;font-weight:650;letter-spacing:-.5px}
+QLabel#sectionHeading {font-size:18px;font-weight:650}
+QLabel#muted,QLabel#caption {color:#a4b1cb;font-size:13px}
+QLabel#accent {color:#b4b1ff;font-weight:600}
+QTabWidget::pane {border:0;background:transparent}
+QListWidget {background:#101726;border:1px solid #2a354c;border-radius:10px;outline:none;padding:4px}
+QListWidget#flat,QListWidget#navigation {background:transparent;border:0;padding:0}
+QListWidget::item {padding:8px 10px;border-bottom:1px solid #222d42}
+QListWidget::item:hover {background:#19233a}
+QListWidget::item:selected {background:#272e54;color:white}
+QListWidget#navigation::item {padding:8px 8px;border:0;border-left:3px solid transparent;border-radius:6px;margin:3px 0;font-weight:500}
+QListWidget#navigation::item:selected {background:#28294c;border-left:3px solid #a29aff;color:white}
+QListWidget#competitionList::item:selected {background:#353462;border-left:3px solid #a29aff;color:white}
+QPushButton,QComboBox,QLineEdit,QDateEdit,QTimeEdit {padding:7px 12px;background:#141c2e;border:1px solid #394660;border-radius:8px;min-height:20px}
+QPushButton:hover,QComboBox:hover {border-color:#888ac0;background:#232d47}
+QPushButton:pressed {background:#313961}
+QPushButton:checked,QPushButton#primary {background:#a39eff;color:#0b1020;border-color:#b9b7ff;font-weight:600}
+QPushButton#primary:hover {background:#b8b6ff}
+QPushButton:disabled {color:#73819c;background:#141c2e;border-color:#2a354c}
+QPushButton:focus,QLineEdit:focus,QDateEdit:focus,QTimeEdit:focus,QComboBox:focus {border-color:#9f9aff}
+QPushButton#quiet {border:none;background:transparent;color:#cfd8ed;padding:7px}
+QPushButton#quiet:hover {background:#242d45}
+QPushButton#category,QComboBox#category {padding:8px 13px 11px;border:0;border-bottom:3px solid transparent;background:transparent;border-radius:0;color:#b5c1d7;font-weight:600;font-size:15px}
+QPushButton#category:hover,QComboBox#category:hover {color:white;background:#141a2b}
+QPushButton#category:checked,QComboBox#category[active="true"] {border-bottom:3px solid #9997ff;color:#eeeefe}
+QWidget#switches {border:1px solid #44526c;border-radius:9px;background:#0f1726}
+QPushButton#switch {border:0;background:transparent;padding:6px 15px;color:#dbe3f6;border-radius:6px;font-weight:500}
+QPushButton#switch:hover {background:#242d45}
+QPushButton#switch:checked {color:#101225;background:#a59fff;font-weight:600}
+QComboBox {padding-right:22px}
+QComboBox::drop-down {border:none;width:22px}
+QComboBox::down-arrow {image:none;width:0;height:0}
+QComboBox QAbstractItemView,QMenu {background:#141c2e;border:1px solid #354261;selection-background-color:#373663;color:#edf1ff;padding:5px}
+QMenu::item {padding:7px 18px}
+QMenu::item:selected {background:#373663}
+QLineEdit#prompt {background:transparent;border:0;padding:4px;font-size:15px}
+QLineEdit,QTimeEdit,QDateEdit {background:#0d1423;selection-background-color:#5e59a8}
+QCheckBox {spacing:8px}
+QCheckBox::indicator {width:16px;height:16px}
+QScrollBar:vertical {background:#141d2d;width:9px;border:0;margin:2px}
+QScrollBar::handle:vertical {background:#576786;min-height:32px;border-radius:2px}
+QScrollBar::handle:vertical:hover {background:#9997ff}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
+QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent}
+QSplitter::handle {background:#0b101d}
+QSplitter::handle:hover {background:#4c517e}
+QCalendarWidget QWidget {background:#18233a;color:#edf3ff}
+QCalendarWidget QAbstractItemView {selection-background-color:#474688;selection-color:white}
+QCalendarWidget QToolButton {background:#293d69;padding:4px}
+QToolTip {color:#f1f5f9;background:#222b43;border:1px solid #455274;padding:5px}
+
+QListWidget#navigation {font-size:15px}
+QPushButton#quiet:checked {color:#b5aeff;background:#28294c}
+QListWidget#chat {background:transparent;border:0}
+QLabel#title {padding-top:6px}

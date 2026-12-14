@@ -14,16 +14,18 @@ from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 import xml.etree.ElementTree as ET
 
+import design as ui
+import desktop
 import sports_assistant as sports_chat
 from team_badges import TeamBadges
 from scoreboards import FEEDS as BOARDS, SPORTS, fetch_board, follows, sport_of, unique_finals
 
-from PySide6.QtCore import QDateTime, QTime, Qt, QTimer, QUrl
+from PySide6.QtCore import QSize, QDateTime, QTime, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QIcon, QPainter, QPixmap, QRadialGradient, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QCheckBox, QDateEdit, QTimeEdit, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMenu, QPushButton, QSplitter, QSystemTrayIcon, QTabWidget,
-    QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget, QStackedWidget,
 )
 
 FEEDS = {
@@ -100,6 +102,7 @@ def app_query(prompt):
 def open_apps_answer():
     # Fixed script. Only process names leave PowerShell, never titles or paths.
     script = (
+        r"$env:PSModulePath=$PSHOME+'\Modules';"
         "$ErrorActionPreference='Stop'; "
         "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
         "$sessionId=(Get-Process -Id $PID).SessionId; "
@@ -218,7 +221,7 @@ def ollama_reply(messages):
     return answer or "Ollama returned an empty reply."
 
 
-def headlines(feeds=FEEDS):
+def headlines(feeds=FEEDS, photos=False):
     rows, errors = [], []
     for source, url in feeds.items():
         try:
@@ -228,7 +231,10 @@ def headlines(feeds=FEEDS):
                 title, link = item.findtext("title"), item.findtext("link", "")
                 if title and link.startswith(("https://", "http://")):
                     publisher = item.findtext("source") if source == "Google News" else None
-                    rows.append((title, link, publisher or source, item.findtext("pubDate", "")))
+                    row = (title, link, publisher or source, item.findtext("pubDate", ""))
+                    thumbnail = item.find("{*}thumbnail")
+                    image = thumbnail.get("url", "") if thumbnail is not None else ""
+                    rows.append((*row, image) if photos else row)
         except (OSError, ET.ParseError, ValueError) as error:
             errors.append(f"{source}: {error}")
     return rows, errors
@@ -250,7 +256,7 @@ for group, query in {
 def sports_headlines():
     articles, errors = [], []
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        jobs = {pool.submit(headlines, {source: url}): category
+        jobs = {pool.submit(headlines, {source: url}, True): category
                 for category, feeds in SPORT_NEWS_GROUPS.items() for source, url in feeds.items()}
         for job in concurrent.futures.as_completed(jobs):
             try:
@@ -259,12 +265,12 @@ def sports_headlines():
                 errors.append(f"{jobs[job]}: {error}")
                 continue
             errors.extend(failures)
-            for title, link, source, published in rows:
+            for title, link, source, published, image in rows:
                 try:
                     published_at = parsedate_to_datetime(published).timestamp()
                 except (ValueError, TypeError, OverflowError, OSError):
                     published_at = time.time()
-                articles.append((jobs[job], title, link, source, published, published_at))
+                articles.append((jobs[job], title, link, source, published, published_at, image))
     return articles, errors
 
 
@@ -347,6 +353,7 @@ def pc_updates():
             except OSError:
                 rows.append(f"{letter}:   Space unavailable")
     script = (
+        r"$env:PSModulePath=$PSHOME+'\Modules';"
         "$ErrorActionPreference='Stop'; "
         "Get-WinEvent -FilterHashtable @{LogName='System'; "
         "ProviderName='Microsoft-Windows-Kernel-Power','Microsoft-Windows-Power-Troubleshooter',"
@@ -406,6 +413,7 @@ def summary_card(title):
 class ScrollList(QListWidget):
     def __init__(self):
         super().__init__()
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
 
@@ -442,108 +450,66 @@ class Sayona(QWidget):
         self.last_tick = time.time()
         self.last_refresh = 0
         self.setWindowTitle("Sayona")
-        self.resize(1100, 690)
+        self.resize(1260, 820)
+        area = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(self.width(), area.width()-20), min(self.height(), area.height()-52))
         self.setWindowIcon(sayona_icon())
-        self.setObjectName("sayona")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet("""
-            QWidget {color:#e9effc;font-family:"Segoe UI";font-size:14px}
-            QWidget#sayona {
-                background:qradialgradient(cx:0.85,cy:0.0,radius:1.12,
-                    stop:0 #303064,stop:0.48 #151c39,stop:1 #090e1e)
-            }
-            QWidget#assistantPanel {
-                background:qlineargradient(x1:0,y1:0,x2:1,y2:1,
-                    stop:0 #27305d,stop:1 #141d36);
-                border:1px solid #485486;border-radius:18px
-            }
-            QLabel#assistantMark {
-                background:qradialgradient(cx:0.32,cy:0.29,radius:0.72,
-                    stop:0 #d1f8ff,stop:0.38 #7bafff,stop:1 #5f48b1);
-                border:1px solid #a5c5ff;border-radius:22px
-            }
-            QWidget#summaryCard,QWidget#quickBriefing {
-                background:#1b2245;border:1px solid #3d4879;border-radius:12px
-            }
-            QLabel#sectionHeading {font-size:17px;font-weight:700;color:#f5f6ff}
-            QListWidget#navigation {background:#141b37;border:1px solid #33406b}
-            QListWidget#navigation::item {padding:11px 8px;border:0}
-            QListWidget#navigation::item:selected {background:#443f99;color:#fff;border-radius:6px}
-            QPushButton:checked {background:#5049aa;color:white}
-            QComboBox {background:#212c52;border:1px solid #526493;border-radius:6px;padding:7px 12px}
-            QComboBox QAbstractItemView {background:#182242;selection-background-color:#4941a0}
-            QLabel#muted {color:#b3c1e0}
-            QTabWidget::pane {border:1px solid #354364;border-radius:12px;background:#121a30}
-            QTabBar::tab {background:#19233e;color:#bbc9e6;padding:9px 18px;margin-right:4px;
-                border-top-left-radius:8px;border-top-right-radius:8px}
-            QTabBar::tab:selected {background:#344777;color:#ffffff}
-            QListWidget,QLineEdit,QDateEdit,QTimeEdit {
-                background:#10192e;border:1px solid #38496e;border-radius:8px;padding:7px;
-                selection-background-color:#3d528b
-            }
-            QListWidget::item {padding:8px;border-bottom:1px solid #222f4b}
-            QListWidget#competitionList::item:selected {
-                background:#5648ac;color:#ffffff;border-bottom:1px solid #8b82d5
-            }
-            QListWidget QScrollBar:vertical {
-                width:15px;background:#263455;border:1px solid #475a86;border-radius:6px;margin:3px 2px
-            }
-            QListWidget QScrollBar::handle:vertical {
-                min-height:28px;background:#9cb9ef;border-radius:5px
-            }
-            QListWidget QScrollBar::handle:vertical:hover {background:#c8dbff}
-            QListWidget QScrollBar::handle:vertical:pressed {background:#e2edff}
-            QListWidget QScrollBar::add-line:vertical,QListWidget QScrollBar::sub-line:vertical {
-                height:0px
-            }
-            QListWidget QScrollBar::add-page:vertical,QListWidget QScrollBar::sub-page:vertical {
-                background:transparent
-            }
-            QPushButton {background:#33497b;border:1px solid #536ba0;border-radius:8px;padding:8px 12px}
-            QPushButton:hover {background:#435e97}
-            QPushButton:focus,QLineEdit:focus,QDateEdit:focus,QTimeEdit:focus {border-color:#9bcaff}
-            QCalendarWidget QWidget {background:#192543;color:#edf3ff}
-            QCalendarWidget QAbstractItemView {selection-background-color:#4665ad;selection-color:white}
-            QCalendarWidget QToolButton {background:#293d69;padding:4px}
-        """)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 22)
-        layout.setSpacing(12)
-        panel = QWidget()
-        panel.setObjectName("assistantPanel")
-        panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        header = QHBoxLayout(panel)
-        header.setContentsMargins(16, 13, 16, 13)
-        orb = QLabel()
-        orb.setObjectName("assistantMark")
-        orb.setFixedSize(44, 44)
-        header.addWidget(orb)
-        intro = QVBoxLayout()
-        intro.setSpacing(2)
-        title = QLabel("Sayona")
-        title.setStyleSheet("font-size:24px;font-weight:700")
-        intro.addWidget(title)
-        self.status = QLabel()
-        self.status.setObjectName("muted")
-        intro.addWidget(self.status)
-        header.addLayout(intro, 1)
-        refresh = QPushButton("Refresh briefing")
-        refresh.clicked.connect(self.refresh)
-        header.addWidget(refresh)
-        layout.addWidget(panel)
+        ui.named(self, "sayona")
+        self.setStyleSheet(Path(__file__).with_name("theme.qss").read_text(encoding="utf8"))
+        self.photos = ui.Photos(self)
+        self.weather_job = self.voice_job = self.app_job = None
+        self.speech = None
+        self.notifications = []
+        self.quick_request = False
+        if "status" not in {row[1] for row in db.execute("PRAGMA table_info(upcoming_games)")}:
+            db.execute("ALTER TABLE upcoming_games ADD COLUMN status TEXT")
+        self.db.execute("CREATE TABLE IF NOT EXISTS article_photos (link TEXT PRIMARY KEY, url TEXT)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS match_reminders (key TEXT PRIMARY KEY, reminder_id INTEGER)")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 23, 20)
+        layout.setSpacing(22)
+        rail, side = ui.column("rail", 12)
+        rail.setFixedWidth(184)
+        layout.addWidget(rail)
+        side.addWidget(ui.Orb(96), 0, Qt.AlignmentFlag.AlignCenter)
+        side.addWidget(ui.label("Sayona", "brand"), 0, Qt.AlignmentFlag.AlignCenter)
+        side.addSpacing(14)
+        self.navigation = ui.named(ScrollList(), "navigation")
+        self.navigation.setAccessibleName("Sayona sections")
+        self.navigation.setIconSize(QSize(21, 21))
+        self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side.addWidget(self.navigation, 1)
+        self.settings_button = ui.button("  Settings", lambda: self.tabs.setCurrentWidget(self.settings_page),
+                                         "Settings", "quiet")
+        self.settings_button.setCheckable(True)
+        self.settings_button.setAutoExclusive(True)
+        side.addWidget(self.settings_button)
         tabs = QTabWidget()
         tabs.tabBar().hide()
-        self.navigation = ScrollList()
-        self.navigation.setObjectName("navigation")
-        self.navigation.setAccessibleName("Sayona sections")
-        self.navigation.setFixedWidth(144)
-        self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        body = QHBoxLayout()
-        body.addWidget(self.navigation)
-        body.addWidget(tabs, 1)
-        layout.addLayout(body, 1)
-        dashboard = QWidget()
-        dashboard_columns = QHBoxLayout(dashboard)
+        layout.addWidget(tabs, 1)
+        dashboard, main = ui.column(gap=14)
+        top = QHBoxLayout()
+        self.greeting = ui.label("", "title")
+        self.greeting.setWordWrap(True)
+        top.addWidget(self.greeting, 1)
+        self.status = ui.label("")
+        self.status.setWordWrap(True)
+        top.addWidget(self.status)
+        top.addWidget(ui.button("", self.refresh, "refresh", tip="Refresh briefing"))
+        main.addLayout(top)
+        self.day_label = ui.label("")
+        main.addWidget(self.day_label)
+        self.update_clock()
+        self.weather = ui.label("Checking Dhaka weather…", "accent")
+        self.weather.setWordWrap(True)
+        weather_row = QHBoxLayout()
+        weather_row.addWidget(self.weather, 1)
+        self.traffic = ui.button("Road traffic", self.open_road, "arrow")
+        weather_row.addWidget(self.traffic)
+        main.addLayout(weather_row)
+        dashboard_columns = QHBoxLayout()
+        dashboard_columns.setSpacing(16)
+        main.addLayout(dashboard_columns, 1)
         news_panel, unused = summary_card("Since your last briefing")
         unused.hide()
         home = news_panel.layout()
@@ -560,6 +526,7 @@ class Sayona(QWidget):
             glance.addWidget(card)
         glance.addWidget(QLabel("Today and overdue"))
         self.today = ScrollList()
+        self.today.setWordWrap(True)
         glance.addWidget(self.today, 1)
         news_controls = QHBoxLayout()
         self.news_count = QLabel("World news")
@@ -571,7 +538,8 @@ class Sayona(QWidget):
         caught_up.clicked.connect(self.mark_caught_up)
         news_controls.addWidget(caught_up)
         home.addLayout(news_controls)
-        self.news = ScrollList()
+        self.news = ui.named(ScrollList(), "flat")
+        self.news.setItemDelegate(ui.NewsDelegate(self.news, self.photos, True))
         self.news.setWordWrap(True)
         self.news.itemActivated.connect(
             lambda item: QDesktopServices.openUrl(QUrl(item.data(Qt.ItemDataRole.UserRole)))
@@ -580,6 +548,8 @@ class Sayona(QWidget):
         tabs.addTab(dashboard, "Briefing")
         alerts = QWidget()
         alert_layout = QVBoxLayout(alerts)
+        alert_layout.addWidget(ui.label("News alerts", "title"))
+        alert_layout.addSpacing(20)
         self.alert_enabled = QCheckBox("Show desktop alerts for matching headlines")
         self.alert_enabled.setChecked(self.preference("alerts_enabled") == "1")
         alert_layout.addWidget(self.alert_enabled)
@@ -595,72 +565,89 @@ class Sayona(QWidget):
         alert_layout.addWidget(self.alert_feedback)
         alert_layout.addStretch()
         tabs.addTab(alerts, "News Alerts")
-        sports = QWidget()
-        sports_columns = QHBoxLayout(sports)
-        sports_split = QSplitter(Qt.Orientation.Horizontal)
-        sports_split.setChildrenCollapsible(False)
-        sports_columns.addWidget(sports_split)
-        match_panel = QWidget()
-        matches_column = QVBoxLayout(match_panel)
-        sports_split.addWidget(match_panel)
-        preferences = QWidget()
-        preferences.setObjectName("summaryCard")
-        preferences.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        sports_layout = QVBoxLayout(preferences)
-        sports_split.addWidget(preferences)
-        sports_split.setSizes([680, 320])
-        preferences_title = QLabel("Followed competitions")
-        preferences_title.setObjectName("sectionHeading")
-        sports_layout.addWidget(preferences_title)
-        self.competition_search = QLineEdit()
-        self.competition_search.setPlaceholderText("Find a sport or competition")
-        sports_layout.addWidget(self.competition_search)
-        sports_heading_row = QHBoxLayout()
-        sports_title = QLabel("Sports")
-        sports_title.setObjectName("sectionHeading")
-        sports_heading_row.addWidget(sports_title, 1)
-        refresh_scores = QPushButton("Refresh scores")
-        refresh_scores.clicked.connect(self.retry_scores)
-        sports_heading_row.addWidget(refresh_scores)
-        preferences_toggle = QPushButton("Preferences")
-        preferences_toggle.setCheckable(True)
-        preferences_toggle.setChecked(True)
-        preferences_toggle.toggled.connect(preferences.setVisible)
-        sports_heading_row.addWidget(preferences_toggle)
-        matches_column.addLayout(sports_heading_row)
+        sports, page = ui.column(gap=14)
+        heading = QHBoxLayout()
+        heading.addWidget(ui.label("Sports", "title"))
+        self.sports_status = ui.label("")
+        self.sports_status.setWordWrap(True)
+        self.sports_status.setAlignment(ui.RIGHT)
+        heading.addWidget(self.sports_status, 1)
+        heading.addWidget(ui.button("", self.retry_scores, "refresh", tip="Refresh scores"))
+        self.preferences_toggle = ui.button(" Preferences", None, "prefs")
+        self.preferences_toggle.setCheckable(True)
+        heading.addWidget(self.preferences_toggle)
+        page.addLayout(heading)
         categories = QHBoxLayout()
+        categories.setSpacing(6)
         self.sport_category = "All sports"
         self.sport_buttons = {}
-        for label in ("All sports", "Cricket", "Football", "NFL"):
-            button = QPushButton(label)
-            button.setCheckable(True)
-            button.setChecked(label == self.sport_category)
-            button.clicked.connect(lambda _, category=label: self.select_sport(category))
-            categories.addWidget(button)
-            self.sport_buttons[label] = button
-        self.more_sports = QComboBox()
+        for name in ("All sports", "Football", "Cricket", "NFL"):
+            btn = ui.button(name, lambda _, sport=name: self.select_sport(sport), style="category")
+            btn.setCheckable(True)
+            btn.setChecked(name == self.sport_category)
+            categories.addWidget(btn)
+            self.sport_buttons[name] = btn
+        self.more_sports = ui.named(ui.Dropdown(), "category")
         self.more_sports.addItems(["More sports", *sorted(set(BOARDS.values()) - self.sport_buttons.keys())])
         self.more_sports.activated.connect(lambda i: self.select_sport(
             self.more_sports.itemText(i) if i else "All sports"))
-        categories.addWidget(self.more_sports, 1)
-        matches_column.addLayout(categories)
-        views = QHBoxLayout()
-        self.sports_view = QComboBox()
-        self.sports_view.addItems(["Today", "Live", "Upcoming", "Results"])
-        self.sports_view.setAccessibleName("Match view")
-        self.sports_scope = QComboBox()
+        categories.addWidget(self.more_sports)
+        categories.addStretch()
+        self.sports_scope = ui.Dropdown()
         self.sports_scope.setAccessibleName("Competition filter")
         self.sports_scope.addItems(["All competitions", "Following only"])
+        self.sports_scope.hide()
+        categories.addWidget(self.sports_scope)
+        page.addLayout(categories)
+        views = QHBoxLayout()
+        self.sports_view = QComboBox(sports)
+        self.sports_view.hide()
+        self.sports_view.addItems(["Today", "Live", "Upcoming", "Results"])
         self.sports_view.currentTextChanged.connect(self.change_sports_view)
         self.sports_scope.currentTextChanged.connect(self.change_sports_view)
-        views.addWidget(self.sports_view)
-        views.addWidget(self.sports_scope)
+        group = ui.named(QWidget(), "switches")
+        segments = QHBoxLayout(group)
+        segments.setContentsMargins(3, 3, 3, 3)
+        segments.setSpacing(1)
+        self.view_buttons = {}
+        for name in ("Live", "Today", "Upcoming", "Results"):
+            btn = ui.button(name, lambda _, mode=name: self.set_view(mode), style="switch")
+            btn.setCheckable(True)
+            btn.setChecked(name == "Today")
+            segments.addWidget(btn)
+            self.view_buttons[name] = btn
+        views.addWidget(group)
+        self.following = ui.button(" Following", lambda on: self.sports_scope.setCurrentIndex(int(on)), "star")
+        self.following.setCheckable(True)
+        views.addWidget(self.following)
+        views.addStretch()
         self.match_search = QLineEdit()
-        self.match_search.setPlaceholderText("Team or tournament")
+        self.match_search.addAction(ui.icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        self.match_search.setPlaceholderText("Find a team or tournament")
         self.match_search.setClearButtonEnabled(True)
+        self.match_search.setMinimumWidth(160)
+        self.match_search.setMaximumWidth(260)
         self.match_search.textChanged.connect(lambda _: self.show_sports())
-        views.addWidget(self.match_search, 1)
-        matches_column.addLayout(views)
+        views.addWidget(self.match_search, 2)
+        page.addLayout(views)
+        sports_split = QSplitter(Qt.Orientation.Horizontal)
+        sports_split.setChildrenCollapsible(False)
+        page.addWidget(sports_split, 1)
+        match_panel, matches_column = ui.column("card", 7, 2)
+        match_panel.setMinimumWidth(405)
+        sports_split.addWidget(match_panel)
+        aside = QStackedWidget()
+        aside.setMinimumWidth(260)
+        sports_split.addWidget(aside)
+        news_panel, news_layout = ui.column("card", 10, 4)
+        aside.addWidget(news_panel)
+        preferences, sports_layout = ui.column("summaryCard", 12, 7)
+        aside.addWidget(preferences)
+        self.preferences_toggle.toggled.connect(lambda enabled: aside.setCurrentIndex(int(enabled)))
+        sports_layout.addWidget(ui.label("Followed competitions", "sectionHeading"))
+        self.competition_search = QLineEdit()
+        self.competition_search.setPlaceholderText("Find a sport or competition")
+        sports_layout.addWidget(self.competition_search)
         picker_header = QHBoxLayout()
         picker_label = QLabel("Competitions")
         picker_header.addWidget(picker_label, 1)
@@ -712,65 +699,42 @@ class Sayona(QWidget):
         footer_layout.addLayout(sports_controls)
         footer_layout.addStretch()
         picker_split.setSizes([280, 130])
-        self.sports_status = QLabel("Scores and fixtures use your Windows time zone.")
-        self.sports_status.setWordWrap(True)
-        matches_column.addWidget(self.sports_status)
-
-        self.matches = ScrollList()
+        self.matches = ui.named(ScrollList(), "flat")
         self.matches.setWordWrap(True)
-        self.matches.setStyleSheet("QListWidget::item {padding: 6px 5px}")
-        self.matches.setMinimumHeight(95)
+        self.matches.setMouseTracking(True)
+        self.matches.setItemDelegate(ui.MatchDelegate(self.matches, self.toggle_match))
         self.matches.setAccessibleName("Sports scores and schedule")
         self.matches.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        content_split = QSplitter(Qt.Orientation.Vertical)
-        content_split.setChildrenCollapsible(False)
-        matches_column.addWidget(content_split, 1)
-        match_list = QWidget()
-        match_layout = QVBoxLayout(match_list)
-        match_layout.setContentsMargins(0, 0, 0, 0)
-        match_layout.addWidget(self.matches)
+        matches_column.addWidget(self.matches, 1)
         self.result_limit = 250
-        self.more_results = QPushButton("Show more results")
-        self.more_results.clicked.connect(self.expand_results)
-        match_layout.addWidget(self.more_results)
-        content_split.addWidget(match_list)
-        news_panel = QWidget()
-        news_layout = QVBoxLayout(news_panel)
-        news_layout.setContentsMargins(0, 0, 0, 0)
-        news_header = QHBoxLayout()
-        news_header.addWidget(QLabel("Headlines"))
-        news_layout.addLayout(news_header)
-        self.sports_news_filter = QComboBox()
+        self.more_results = ui.button("Show more results", self.expand_results)
+        matches_column.addWidget(self.more_results)
+        self.news_heading = ui.label("", "sectionHeading")
+        news_layout.addWidget(self.news_heading)
+        self.sports_news_filter = ui.Dropdown()
         self.sports_news_filter.addItems(["All sports", *SPORT_NEWS_GROUPS])
         self.sports_news_filter.setCurrentText(self.preference("sports_news_category", "All sports"))
-        news_header.addWidget(self.sports_news_filter, 1)
-        self.sports_news_status = QLabel()
-        self.sports_news_status.setWordWrap(True)
-        news_header.addWidget(self.sports_news_status)
-        self.sports_news = ScrollList()
+        self.sports_news_filter.setAccessibleName("News category")
+        news_layout.addWidget(self.sports_news_filter)
+        self.sports_news_status = ui.label("")
+        self.sports_news = ui.named(ScrollList(), "flat")
         self.sports_news.setWordWrap(True)
         self.sports_news.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.sports_news.setMinimumHeight(62)
-        self.sports_news.setStyleSheet("QListWidget::item {padding: 5px}")
-        news_layout.addWidget(self.sports_news)
+        self.sports_news.setItemDelegate(ui.NewsDelegate(self.sports_news, self.photos, True))
+        news_layout.addWidget(self.sports_news, 1)
+        news_layout.addWidget(self.sports_news_status)
         self.sports_news_filter.currentTextChanged.connect(self.change_sports_news)
-        content_split.addWidget(news_panel)
-        content_split.setStretchFactor(0, 1)
-        content_split.setStretchFactor(1, 0)
-        content_split.setSizes([360, 136])
-        for splitter, preference in (
-            (sports_split, "sports_panel_sizes"),
-            (picker_split, "competition_panel_sizes"),
-            (content_split, "sports_list_sizes"),
-        ):
-            splitter.setHandleWidth(8)
-            splitter.setStyleSheet("QSplitter::handle {background: #46566c; border-radius: 3px;}")
+        sports_split.setSizes([680, 320])
+        for splitter, preference in ((sports_split, "sports_news_widths"), (picker_split, "competition_panel_sizes")):
+            splitter.setHandleWidth(12)
             sizes = self.preference(preference)
-            if sizes:
+            if re.fullmatch(r"\d+,\d+", sizes):
                 splitter.setSizes([int(size) for size in sizes.split(",")])
             splitter.splitterMoved.connect(
                 lambda _pos, _index, split=splitter, key=preference: self.save_sports_panel_size(key, split)
             )
+        prompt, self.sports_prompt = ui.composer("Ask Sayona about these matches…", self.ask_sports)
+        page.addWidget(prompt)
         for listing in (self.matches, self.sports_news):
             listing.itemActivated.connect(self.open_sports_link)
         self.sports_tab = sports
@@ -778,10 +742,37 @@ class Sayona(QWidget):
         tabs.currentChanged.connect(lambda _: self.refresh_sports() if tabs.currentWidget() is sports else None)
         self.tabs = tabs
         self.pc = ScrollList()
-        tabs.addTab(self.pc, "My PC")
+        pc_page, pc_layout = ui.column(gap=14)
+        pc_header = QHBoxLayout()
+        pc_header.addWidget(ui.label("My PC", "title"), 1)
+        pc_header.addWidget(ui.button("Refresh activity", self.refresh, "refresh"))
+        pc_layout.addLayout(pc_header)
+        self.monitor = desktop.Monitor(self.pool)
+        pc_layout.addWidget(self.monitor)
+        pc_columns = QHBoxLayout()
+        pc_layout.addLayout(pc_columns, 1)
+        timeline, events = ui.column("card", 12)
+        events.addWidget(ui.label("System activity  ·  Last 7 days", "sectionHeading"))
+        events.addWidget(ui.named(self.pc, "flat"))
+        self.pc.setWordWrap(True)
+        pc_columns.addWidget(timeline, 3)
+        apps, details = ui.column("card", 12)
+        details.addWidget(ui.label("Recent apps", "sectionHeading"))
+        self.app_names = ui.named(ScrollList(), "flat")
+        self.app_names.setWordWrap(True)
+        self.app_names.addItem("Check open windows to see app names. Snapshots stay in this session.")
+        self.recent_apps = {}
+        details.addWidget(self.app_names)
+        self.app_button = ui.button("Check open apps", self.snapshot_apps)
+        details.addWidget(self.app_button)
+        pc_columns.addWidget(apps, 2)
+        tabs.addTab(pc_page, "My PC")
         tasks = QWidget()
         task_layout = QVBoxLayout(tasks)
+        task_layout.addWidget(ui.label("Reminders", "title"))
+        task_layout.addWidget(ui.label("Your schedule and saved match alerts"))
         self.task_list = ScrollList()
+        self.task_list.setWordWrap(True)
         task_layout.addWidget(self.task_list)
         self.task_name = QLineEdit()
         self.task_name.setPlaceholderText("Reminder title")
@@ -819,8 +810,9 @@ class Sayona(QWidget):
         assistant = QWidget()
         assistant_layout = QVBoxLayout(assistant)
         assistant_title = QLabel("Ask Sayona")
-        assistant_title.setObjectName("sectionHeading")
+        assistant_title.setObjectName("title")
         assistant_header = QHBoxLayout()
+        assistant_header.addWidget(ui.Orb(84))
         assistant_header.addWidget(assistant_title, 1)
         self.show_apps = QPushButton("Show open apps")
         self.show_apps.clicked.connect(lambda: self.answer_command("What apps are open?"))
@@ -833,19 +825,56 @@ class Sayona(QWidget):
         self.conversation = ScrollList()
         self.conversation.setWordWrap(True)
         self.conversation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.conversation.itemActivated.connect(self.open_sports_link)
+        self.conversation.setObjectName("chat")
+        self.conversation.setItemDelegate(ui.ChatDelegate(self.conversation))
+        self.conversation.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.conversation.itemActivated.connect(self.open_chat_item)
         self.conversation.addItem('Sayona · Try "What apps are running?" or "Is Chrome open?"')
         self.conversation.addItem('Sports · Try "Fixtures of La Liga today" or "Live cricket scores". Double-click a match or headline to open its source.')
         assistant_layout.addWidget(self.conversation)
-        self.command = QLineEdit()
-        self.command.setPlaceholderText("Message Sayona · Ollama runs locally")
-        self.command.returnPressed.connect(self.answer_command)
-        assistant_layout.addWidget(self.command)
+        self.voice_status = ui.label("")
+        assistant_layout.addWidget(self.voice_status)
+        prompt, self.command = ui.composer("Message Sayona · Ollama runs locally",
+                                            lambda: self.answer_command(), self.listen)
+        assistant_layout.addWidget(prompt)
         tabs.addTab(assistant, "Assistant")
-        order = (dashboard, sports, tasks, self.pc, alerts, assistant)
+        self.settings_page, options = ui.column(gap=16)
+        options.addWidget(ui.label("Settings", "title"))
+        options.addWidget(ui.label("Greeting name", "sectionHeading"))
+        self.display_name = QLineEdit(self.preference("display_name", "Ridwan"))
+        self.display_name.setMaxLength(25)
+        self.display_name.editingFinished.connect(self.save_name)
+        options.addWidget(self.display_name)
+        options.addWidget(ui.label("Assistant", "sectionHeading"))
+        self.floating = desktop.FloatingOrb(self)
+        for key, title, default in (("motion", "Animate the Sayona orb", "1"),
+                                    ("floating", "Show the floating desktop assistant", "0"),
+                                    ("speak", "Read replies aloud with a Windows voice", "0")):
+            option = QCheckBox(title)
+            option.setChecked(self.preference(key, default) == "1")
+            option.toggled.connect(lambda value, name=key: self.set_option(name, value))
+            options.addWidget(option)
+        options.addWidget(ui.label("Match reminders", "sectionHeading"))
+        self.lead = ui.Dropdown()
+        self.lead.addItems(["At kickoff", "5 minutes before", "15 minutes before", "30 minutes before", "60 minutes before"])
+        self.lead_times = ("0", "5", "15", "30", "60")
+        lead = self.preference("lead_minutes", "15")
+        self.lead.setCurrentIndex(self.lead_times.index(lead) if lead in self.lead_times else 2)
+        self.lead.currentIndexChanged.connect(self.save_lead)
+        options.addWidget(self.lead)
+        options.addWidget(ui.label("Traffic destination", "sectionHeading"))
+        self.road = QLineEdit(self.preference("road", ""))
+        self.road.setPlaceholderText("Road or destination, e.g. Gulshan Avenue, Dhaka")
+        options.addWidget(self.road)
+        self.road.editingFinished.connect(self.save_road)
+        options.addWidget(ui.label("The traffic button opens directions in Google Maps. Settings save automatically."))
+        options.addStretch()
+        tabs.addTab(self.settings_page, "Settings")
+        self.apply_options()
+        order = (dashboard, sports, tasks, pc_page, alerts, assistant)
         labels = ("Briefing", "Sports", "Reminders", "My PC", "News Alerts", "Assistant")
         for page, label in zip(order, labels):
-            item = QListWidgetItem(label, self.navigation)
+            item = QListWidgetItem(ui.icon(label), label, self.navigation)
             item.setData(Qt.ItemDataRole.UserRole, tabs.indexOf(page))
         self.navigation.currentItemChanged.connect(
             lambda item, _: tabs.setCurrentIndex(item.data(Qt.ItemDataRole.UserRole)) if item else None
@@ -893,10 +922,135 @@ class Sayona(QWidget):
         self.show_sports()
 
     def sync_navigation(self, index):
+        self.settings_button.setAutoExclusive(False)
+        self.settings_button.setChecked(self.tabs.widget(index) is self.settings_page)
+        self.settings_button.setAutoExclusive(True)
+        if self.tabs.widget(index) is self.settings_page:
+            self.navigation.clearSelection()
+            self.navigation.setCurrentRow(-1)
+            return
         for row in range(self.navigation.count()):
             if self.navigation.item(row).data(Qt.ItemDataRole.UserRole) == index:
                 self.navigation.setCurrentRow(row)
                 break
+
+    def update_clock(self):
+        now = datetime.now()
+        period = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
+        name = self.preference("display_name", "Ridwan")
+        self.greeting.setText(f"Good {period}" + (f", {name}" if name else ""))
+        self.day_label.setText(now.strftime("%A, %d %B %Y   ·   %I:%M %p"))
+
+    def apply_options(self):
+        enabled = self.preference("motion", "1") == "1"
+        for orb in [*self.findChildren(ui.Orb), self.floating, *self.floating.chat.findChildren(ui.Orb)]:
+            orb.active = self.assistant_pending is not None or self.voice_job is not None or bool(
+                self.speech and self.speech.state() == self.speech.State.Speaking)
+            orb.animate(enabled)
+        self.floating.setVisible(self.preference("floating") == "1")
+        if self.speech and self.preference("speak") != "1":
+            self.speech.stop()
+
+    def set_option(self, key, enabled):
+        with self.db:
+            self.set_preference(key, str(int(enabled)))
+        self.apply_options()
+
+    def save_name(self):
+        with self.db:
+            self.set_preference("display_name", self.display_name.text().strip())
+        self.update_clock()
+
+    def save_road(self):
+        with self.db:
+            self.set_preference("road", self.road.text().strip())
+
+    def open_road(self):
+        road = self.road.text().strip()
+        if not road:
+            self.tabs.setCurrentWidget(self.settings_page)
+            self.road.setFocus()
+            return
+        QDesktopServices.openUrl(QUrl("https://www.google.com/maps/dir/?" + urlencode(
+            {"api": 1, "destination": road, "travelmode": "driving"})))
+
+    def save_lead(self, index):
+        with self.db:
+            self.set_preference("lead_minutes", self.lead_times[index])
+
+    def snapshot_apps(self):
+        self.app_button.setEnabled(False)
+        self.app_job = self.pool.submit(open_apps_answer)
+
+    def listen(self):
+        if self.voice_job is None and self.assistant_pending is None:
+            if self.speech:
+                self.speech.stop()
+            self.voice_status.setText("Listening once… Review the text before sending.")
+            self.voice_job = self.pool.submit(desktop.dictate)
+            self.apply_options()
+
+    def poll_desktop(self):
+        self.update_clock()
+        if self.weather_job and self.weather_job.done():
+            try:
+                report = self.weather_job.result()
+                text = report.split("local time: ")[-1].split("Today's range")[0].strip()
+                self.weather.setText("Dhaka  ·  " + text)
+                self.weather.setToolTip(report)
+            except Exception:
+                self.weather.setText("Dhaka weather unavailable")
+            self.weather_job = None
+        if self.voice_job and self.voice_job.done():
+            try:
+                text = self.voice_job.result()
+                if text:
+                    self.command.setText((self.command.text() + " " + text).strip())
+                    self.command.setFocus()
+                self.voice_status.setText("Review and press Enter to send." if text else "No speech detected.")
+            except (OSError, subprocess.SubprocessError):
+                self.voice_status.setText("Check your microphone and installed Windows speech language.")
+            self.voice_job = None
+            self.apply_options()
+        if self.app_job and self.app_job.done():
+            result = self.app_job.result()
+            self.app_job = None
+            self.app_button.setEnabled(True)
+            self.app_names.clear()
+            names = [line[2:] for line in result.splitlines() if line.startswith("• ")]
+            if not names:
+                self.app_names.addItem(result)
+            now = datetime.now()
+            self.recent_apps.update(dict.fromkeys(names, now))
+            for name, stamp in sorted(self.recent_apps.items(), key=lambda pair: pair[1], reverse=True):
+                self.app_names.addItem(f"{name}   ·   {stamp:%I:%M %p}")
+
+    def open_chat_item(self, item):
+        request = item.data(ui.WEATHER)
+        if request:
+            self.answer_command(request)
+        else:
+            self.open_sports_link(item)
+
+    def ask_sports(self):
+        prompt = self.sports_prompt.text().strip()
+        if not prompt or self.assistant_pending:
+            return
+        self.sports_prompt.clear()
+        self.navigation.setCurrentRow(5)
+        if re.search(r"\b(these (?:matches|games|fixtures|results)|shown|this list|these)\b", prompt, re.I):
+            self.last_matches = self.visible_matches[:20]
+            if re.search(r"\b(time|when|kickoff)\b", prompt, re.I) and self.last_matches:
+                self.conversation.addItem(f"You · {prompt}")
+                self.display_reply(*sports_chat.kickoff_lines(self.last_matches, datetime.now().astimezone().tzinfo))
+                return
+            if self.visible_matches:
+                lines = [(f"{row[2]}\n{row[1]} · {row[0]:%d %b, %I:%M %p} · {row[4] or row[3]}", row[5], row)
+                         for row in self.last_matches]
+                self.conversation.addItem(f"You · {prompt}")
+                self.display_reply(f"{self.sport_category} · {self.sports_view.currentText()} · Showing {len(lines)} of {len(self.visible_matches)} matches", lines)
+                return
+        self.answer_command(prompt)
 
     def selected_competitions(self):
         return [self.sports_choices.item(row).data(Qt.ItemDataRole.UserRole)
@@ -926,8 +1080,13 @@ class Sayona(QWidget):
         if question is None:
             self.command.clear()
         self.show_apps.setEnabled(False)
-        self.conversation.addItem(f"You · {prompt}")
+        user = QListWidgetItem(f"You · {prompt}")
+        user.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        user.setForeground(QColor("#c3bbff"))
+        self.conversation.addItem(user)
         self.conversation.scrollToBottom()
+        self.voice_status.clear()
+        QTimer.singleShot(0, self.apply_options)
         self.command.setEnabled(False)
         self.command.setPlaceholderText("Sayona is checking…")
         zone = sports_chat.time_followup(prompt)
@@ -1043,12 +1202,32 @@ class Sayona(QWidget):
                 {"role": "user", "content": prompt},
                 {"role": "assistant", "content": answer},
             ]
-        self.display_reply(answer, lines)
+        if isinstance(prompt, str) and "Open-Meteo" in answer:
+            self.display_reply(answer, lines, weather_request=prompt)
+        else:
+            self.display_reply(answer, lines)
 
-    def display_reply(self, answer, lines):
+    def display_reply(self, answer, lines, weather_request=None):
         self.show_apps.setEnabled(True)
         header = QListWidgetItem(f"Sayona · {answer}")
+        if weather_request:
+            header.setData(ui.WEATHER, weather_request)
+            header.setText(f"Weather  ·  {answer}\nDouble-click to refresh")
+            header.setForeground(QColor("#81e6ce"))
         self.conversation.addItem(header)
+        if self.quick_request:
+            self.floating.show_reply("\n\n".join([answer] + [line[0] for line in lines]))
+            self.quick_request = False
+        if self.preference("speak") == "1":
+            try:
+                if not self.speech:
+                    from PySide6.QtTextToSpeech import QTextToSpeech
+                    self.speech = QTextToSpeech(self)
+                    self.speech.stateChanged.connect(lambda _: self.apply_options())
+                self.speech.say(answer[:800])
+            except (ImportError, RuntimeError):
+                self.voice_status.setText("Windows speech is unavailable.")
+        self.apply_options()
         for text, url, *match in lines:
             item = QListWidgetItem(text)
             if match:
@@ -1060,7 +1239,7 @@ class Sayona(QWidget):
         self.conversation.scrollToItem(header, QAbstractItemView.ScrollHint.PositionAtTop)
         self.command.setEnabled(True)
         self.command.setPlaceholderText("Message Sayona · Ollama runs locally")
-        if self.navigation.currentItem().text() == "Assistant":
+        if self.navigation.currentRow() == 5:
             self.command.setFocus()
 
     def open_briefing(self):
@@ -1146,7 +1325,7 @@ class Sayona(QWidget):
 
     def reschedule_task(self):
         item = self.task_list.currentItem()
-        if item is None:
+        if item is None or item.data(ui.U) is None:
             self.schedule_feedback.setText("Select a reminder and choose its new date and time.")
             return
         due = self.selected_due()
@@ -1158,13 +1337,15 @@ class Sayona(QWidget):
                 (due.toSecsSinceEpoch(), item.data(Qt.ItemDataRole.UserRole)),
             )
         self.confirm_schedule(due)
+        self.show_sports()
 
     def complete_task(self):
         item = self.task_list.currentItem()
-        if item:
+        if item and item.data(ui.U) is not None:
             with self.db:
                 self.db.execute("UPDATE reminders SET done=1 WHERE id=?", (item.data(Qt.ItemDataRole.UserRole),))
             self.render_tasks()
+            self.show_sports()
 
     def render_tasks(self):
         next_due = self.db.execute(
@@ -1186,16 +1367,56 @@ class Sayona(QWidget):
             if date.date() <= now.date():
                 self.today.addItem(label)
 
+        if not self.today.count():
+            empty = QListWidgetItem("Nothing due today.")
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.today.addItem(empty)
+        if not self.task_list.count():
+            empty = QListWidgetItem("No upcoming reminders. Add one below or click a bell in Sports.")
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.task_list.addItem(empty)
+
     def open_sports_link(self, item):
         link = item.data(Qt.ItemDataRole.UserRole)
         if link:
             QDesktopServices.openUrl(QUrl(link))
+
+    @staticmethod
+    def match_key(row):
+        return json.dumps([int(row[0].timestamp()), row[1], row[2]])
+
+    def toggle_match(self, row):
+        key = self.match_key(row)
+        kickoff = int(row[0].timestamp())
+        current = int(time.time())
+        with self.db:
+            existing = self.db.execute(
+                "SELECT id FROM reminders JOIN match_reminders ON id=reminder_id WHERE key=? AND done=0",
+                (key,)).fetchone()
+            if existing:
+                self.db.execute("UPDATE reminders SET done=1 WHERE id=?", existing)
+                self.db.execute("DELETE FROM match_reminders WHERE key=?", (key,))
+                message = "Match reminder cancelled"
+            elif kickoff > current:
+                due = kickoff - 60 * int(self.lead_times[self.lead.currentIndex()])
+                if due <= current:
+                    due = kickoff
+                title = f"{row[2]} · {row[1]} · {row[0]:%I:%M %p}"
+                cursor = self.db.execute("INSERT INTO reminders(title,due) VALUES (?,?)", (title, due))
+                self.db.execute("INSERT OR REPLACE INTO match_reminders VALUES (?,?)", (key, cursor.lastrowid))
+                message = "Reminder set for " + datetime.fromtimestamp(due).strftime("%d %b, %I:%M %p")
+            else:
+                message = "Kickoff has already passed"
+        self.render_tasks()
+        self.show_sports()
+        self.sports_status.setText(message)
 
     def save_sports(self):
         with self.db:
             self.set_preference("sports_competitions", "|".join(self.selected_competitions()))
             self.set_preference("sports_teams", self.sports_filter.text().strip())
         self.show_competition_selection()
+        self.preferences_toggle.setChecked(False)
         self.select_sport("All sports")
         self.sports_scope.setCurrentIndex(1)
         self.retry_scores()
@@ -1205,6 +1426,9 @@ class Sayona(QWidget):
         for name, button in self.sport_buttons.items():
             button.setChecked(name == category)
         self.more_sports.setCurrentIndex(max(0, self.more_sports.findText(category)))
+        self.more_sports.setProperty("active", category not in self.sport_buttons)
+        self.more_sports.style().polish(self.more_sports)
+        self.sports_scope.setVisible(category == "Cricket")
         self.sports_scope.blockSignals(True)
         self.sports_scope.clear()
         self.sports_scope.addItems(["All competitions", "Following only"])
@@ -1212,10 +1436,20 @@ class Sayona(QWidget):
             self.sports_scope.addItems(["International", "Domestic"])
         self.sports_scope.blockSignals(False)
         self.match_search.clear()
-        self.sports_news_filter.setCurrentText("American football" if category == "NFL" else category)
+        group = "American football" if category == "NFL" else category
+        self.sports_news_filter.setCurrentText(group if group in SPORT_NEWS_GROUPS or group == "All sports" else "Other sports")
         self.change_sports_view()
 
+    def set_view(self, name):
+        self.sports_view.setCurrentText(name)
+        self.view_buttons[name].setChecked(True)
+
     def change_sports_view(self, *_):
+        for name, btn in self.view_buttons.items():
+            btn.setChecked(name == self.sports_view.currentText())
+        self.following.setChecked(self.sports_scope.currentIndex() == 1)
+        self.following.setIcon(ui.icon("star", "#141c2e" if self.following.isChecked() else "#b7afff",
+                                       self.following.isChecked()))
         self.result_limit = 250
         self.matches.scrollToTop()
         self.refresh_sports()
@@ -1359,12 +1593,15 @@ class Sayona(QWidget):
 
     def render_sports_news(self):
         category = self.sports_news_filter.currentText()
+        self.news_heading.setText(("Sports" if category == "All sports" else category) + " news")
         self.sports_news.clear()
         seen = set()
-        for group, title, link, source, published in self.db.execute("""
-            SELECT category,title,link,source,published FROM sports_articles
+        for group, title, link, source, published, image in self.db.execute("""
+            SELECT category,title,link,source,published,url FROM sports_articles
+            LEFT JOIN article_photos USING(link)
             WHERE ? = 'All sports' OR category = ?
-            ORDER BY published_at DESC LIMIT 250
+            ORDER BY CASE WHEN url IS NOT NULL AND published_at > strftime('%s','now') - 21600 THEN 0 ELSE 1 END,
+                     published_at DESC LIMIT 250
         """, (category, category)):
             key = title.casefold().strip()
             if "prediction market" in key or "betting odds" in key:
@@ -1372,9 +1609,7 @@ class Sayona(QWidget):
             if key in seen:
                 continue
             seen.add(key)
-            item = QListWidgetItem(f"{title}\n{group} · {source} · {published}")
-            item.setData(Qt.ItemDataRole.UserRole, link)
-            self.sports_news.addItem(item)
+            self.sports_news.addItem(ui.news_item(title, f"{source}  ·  {published}", image, link))
         if not seen:
             self.sports_news.addItem("No saved headlines for this category yet.")
 
@@ -1391,7 +1626,8 @@ class Sayona(QWidget):
             self.db.executemany("""
                 INSERT OR REPLACE INTO sports_articles
                 (category,title,link,source,published,published_at) VALUES (?,?,?,?,?,?)
-            """, articles)
+            """, [row[:6] for row in articles])
+            self.save_photos(articles, 2, 6)
             self.db.execute("DELETE FROM sports_articles WHERE published_at < ?", (time.time() - 14 * 86400,))
         self.sports_news_status.setText("Partial feed" if errors and articles else
                                         "Saved news" if errors else f"Updated {datetime.now():%I:%M %p}")
@@ -1406,18 +1642,18 @@ class Sayona(QWidget):
         with self.db:
             self.db.execute("DELETE FROM upcoming_games WHERE kickoff <= ?", (time.time(),))
             self.db.executemany("""
-                INSERT INTO upcoming_games(kickoff, competition, title, link)
-                VALUES (?,?,?,?)
-                ON CONFLICT(kickoff, competition, title) DO UPDATE SET link=excluded.link
-            """, [(kickoff.timestamp(), competition, title, link)
-                  for kickoff, competition, title, _, _, link, state in matches if state == "pre"])
+                INSERT INTO upcoming_games(kickoff, competition, title, link, status)
+                VALUES (?,?,?,?,?)
+                ON CONFLICT(kickoff, competition, title) DO UPDATE SET link=excluded.link, status=excluded.status
+            """, [(kickoff.timestamp(), competition, title, link, status)
+                  for kickoff, competition, title, status, _, link, state in matches if state == "pre"])
 
     def cached_upcoming_games(self, now):
         return [
             (datetime.fromtimestamp(kickoff).astimezone(), competition, title,
-             "Scheduled · saved fixture", "", link, "pre")
-            for kickoff, competition, title, link in self.db.execute(
-                "SELECT kickoff,competition,title,link FROM upcoming_games WHERE kickoff>?",
+             status or "Scheduled · saved fixture", "", link, "pre")
+            for kickoff, competition, title, link, status in self.db.execute(
+                "SELECT kickoff,competition,title,link,status FROM upcoming_games WHERE kickoff>?",
                 (now.timestamp(),),
             )
         ]
@@ -1503,7 +1739,7 @@ class Sayona(QWidget):
                          and (not terms or any(t in row[2].casefold() for t in terms))), None)
         featured = featured or next(iter(live or scheduled), None)
         self.home_sports.setText(
-            f"{featured[2]}\n{featured[4] or (featured[3] if featured[6] == 'in' else featured[0].strftime('%a, %d %b · %I:%M %p'))}"
+            f"{'Live  ·  ' if featured[6] == 'in' else ''}{featured[2]}\n{featured[4] or (featured[3] if featured[6] == 'in' else featured[0].strftime('%a, %d %b · %I:%M %p'))}"
             if featured else "Checking sports feeds." if self.board_jobs else "No live or upcoming games available."
         )
 
@@ -1517,10 +1753,22 @@ class Sayona(QWidget):
         scroll = self.matches.verticalScrollBar().value()
         self.matches.clear()
         count = 0
+        reminders = dict(self.db.execute(
+            "SELECT key,due FROM match_reminders JOIN reminders ON id=reminder_id WHERE done=0"))
+        zone = "Dhaka · BDT" if now.utcoffset() == timedelta(hours=6) else "Local time"
+
+        def heading(kind, name, detail):
+            item = QListWidgetItem(name)
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            item.setData(ui.KIND, kind)
+            item.setData(ui.KIND+10, detail)
+            self.matches.addItem(item)
+
+        self.visible_matches = []
         for label, rows in sections:
-            last_heading = None
+            groups = {}
             for row in rows:
-                kickoff, competition, title, status, score, link, state = row
+                kickoff, competition, _, _, _, _, state = row
                 if mode == "Today" and state != "in" and kickoff.date() != now.date():
                     continue
                 if not matches_filter(row):
@@ -1528,26 +1776,30 @@ class Sayona(QWidget):
                 count += 1
                 if mode == "Results" and count > self.result_limit:
                     continue
-                heading = label if mode in ("Today", "Live") else kickoff.strftime("%A, %d %B %Y")
-                if heading != last_heading and label != "Live now":
-                    header = QListWidgetItem(heading)
-                    header.setFlags(Qt.ItemFlag.NoItemFlags)
-                    header.setForeground(QColor("#79e4c3" if state == "in" else "#adc3ff"))
-                    self.matches.addItem(header)
-                    last_heading = heading
-                prefix = "" if state == "in" or status.startswith("Final · ") else f"{kickoff:%I:%M %p}   "
-                text = f"{prefix}{title}\n{competition} · {status}"
-                if state == "in":
-                    text = f"{title}   ·   {status}\n{score or 'Awaiting score'}\n{competition}"
-                elif score:
-                    text += f"\n{score}"
-                item = QListWidgetItem(text)
-                item.setData(Qt.ItemDataRole.UserRole, link)
-                item.setToolTip(text)
-                if state == "in":
-                    item.setForeground(QColor("#a8efda"))
-                self.badges.mark(item, row)
-                self.matches.addItem(item)
+                day = "Live now" if state == "in" else kickoff.strftime("%a, %d %b %Y")
+                if mode == "Today" and state == "post":
+                    day = "Finished today"
+                groups.setdefault(day, {}).setdefault(competition, []).append(row)
+            for day, leagues in groups.items():
+                heading("date", day, zone)
+                for league, games in leagues.items():
+                    unit = "fixture" if games[0][6] == "pre" else "game"
+                    heading("league", league, f"{len(games)} {unit}{'s' if len(games)!=1 else ''}")
+                    for row in games:
+                        kickoff, _, title, status, score, link, state = row
+                        self.visible_matches.append(row)
+                        text = f"{title}\n{league} · {kickoff:%d %b %Y, %I:%M %p}\n{status}  {score}"
+                        item = QListWidgetItem(text)
+                        item.setData(ui.U, link)
+                        item.setData(ui.MATCH, row)
+                        if ui.can_remind(row):
+                            due = reminders.get(self.match_key(row))
+                            item.setData(ui.BOOKED, bool(due))
+                            text += ("\nReminder set for " + datetime.fromtimestamp(due).strftime("%d %b, %I:%M %p")
+                                     if due else "\nClick the bell to set a reminder")
+                        item.setToolTip(text)
+                        self.badges.mark(item, row)
+                        self.matches.addItem(item)
         self.more_results.setVisible(mode == "Results" and count > self.result_limit)
         self.matches.doItemsLayout()
         self.matches.verticalScrollBar().setValue(scroll)
@@ -1573,7 +1825,9 @@ class Sayona(QWidget):
             else:
                 message = "No games reported for this view."
             self.matches.addItem(message)
-        parts = [f"{count} game" if count == 1 else f"{count} games", "Last 90 days" if mode == "Results" else "Local time"]
+        parts = [f"{count} game" if count == 1 else f"{count} games"]
+        if mode == "Results":
+            parts.append("Last 90 days")
         checked = max((v for k, v in self.board_checked.items() if k[0] in active and k not in self.board_errors), default=0)
         if checking or loading:
             parts.append("Updating…")
@@ -1610,27 +1864,32 @@ class Sayona(QWidget):
         self.news.clear()
         cutoff = float(self.preference("caught_up", "0"))
         count = 0
-        for title, link, source, published, seen in self.db.execute(
-            "SELECT title,link,source,published,seen FROM news ORDER BY seen DESC, rowid"
+        for title, link, source, published, seen, image in self.db.execute(
+            "SELECT title,link,source,published,seen,url FROM news LEFT JOIN article_photos USING(link) ORDER BY seen DESC, news.rowid"
         ):
             is_new = seen > cutoff
             count += int(is_new)
             if self.new_only.isChecked() and not is_new:
                 continue
             prefix = "New · " if is_new else ""
-            item = QListWidgetItem(f"{prefix}{title}\n{source}   {published}")
-            item.setData(Qt.ItemDataRole.UserRole, link)
-            self.news.addItem(item)
+            self.news.addItem(ui.news_item(title, f"{prefix}{source}  ·  {published}", image, link))
         self.news_count.setText(f"World news · {count} new")
+
+    def save_photos(self, rows, link, image):
+        self.db.executemany("INSERT OR REPLACE INTO article_photos VALUES (?,?)", [
+            (row[link], row[image]) for row in rows
+            if len(row) > image and row[image].startswith("https://ichef.bbci.co.uk/")
+        ])
+        self.db.execute("DELETE FROM article_photos WHERE link NOT IN (SELECT link FROM news UNION SELECT link FROM sports_articles)")
 
     def store_news(self, rows, now):
         phrases = [part.strip().casefold() for part in self.preference("alert_phrases").split(",") if part.strip()]
         alerts_on = self.preference("alerts_enabled") == "1" and self.tray.supportsMessages()
-        sources = {source for _, _, source, _ in rows}
+        sources = {row[2] for row in rows}
         established = {source for source in sources if self.preference(f"baseline:{source}")}
         matched = []
         with self.db:
-            for title, link, source, published in rows:
+            for title, link, source, published, *_ in rows:
                 inserted = self.db.execute(
                     "INSERT OR IGNORE INTO news VALUES (?,?,?,?,?)", (title, link, source, published, now)
                 ).rowcount
@@ -1647,21 +1906,32 @@ class Sayona(QWidget):
                     "INSERT OR IGNORE INTO alerted_headlines VALUES (?,?)", (normalized, now)
                 ).rowcount:
                     matched.append(title)
+            self.save_photos(rows, 1, 4)
             for source in sources - established:
                 self.set_preference(f"baseline:{source}", "1")
             self.db.execute("DELETE FROM news WHERE seen < ?", (now - 7 * 86400,))
             self.db.execute("DELETE FROM alerted_headlines WHERE alerted < ?", (now - 7 * 86400,))
         if matched:
             message = matched[0] if len(matched) == 1 else f"{matched[0]} (+{len(matched) - 1} more)"
-            self.tray.showMessage("Sayona news alert", message, QSystemTrayIcon.MessageIcon.Information)
+            self.notify("Sayona news alert", message)
 
     def refresh(self):
         if self.pending is None:
             self.status.setText("Checking news and PC activity…")
-            self.pending = (self.pool.submit(headlines), self.pool.submit(pc_updates))
+            if self.weather_job is None:
+                self.weather_job = self.pool.submit(weather_reply, "weather in Dhaka")
+            self.pending = (self.pool.submit(headlines, FEEDS, True), self.pool.submit(pc_updates))
             self.last_refresh = time.time()
 
+    def notify(self, title, message):
+        self.notifications.insert(0, f"{datetime.now():%I:%M %p}  ·  {title}\n{message}")
+        del self.notifications[20:]
+        if self.floating.alerts.isChecked():
+            self.floating.toggle_alerts()
+        self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information)
+
     def tick(self):
+        self.poll_desktop()
         self.finish_assistant_reply()
         now = time.time()
         if now - self.last_tick > 10:
@@ -1688,7 +1958,7 @@ class Sayona(QWidget):
             self.pc.addItems(activity)
             recent_event = next((row for row in activity if row[:4].isdigit()), None)
             self.home_pc.setText(recent_event or (activity[0] if activity else "No activity available."))
-            stamp = QDateTime.currentDateTime().toString("HH:mm")
+            stamp = QDateTime.currentDateTime().toString("hh:mm AP")
             self.status.setText(f"Checked at {stamp}" + (" · Some news feeds unavailable" if errors else ""))
             self.status.setToolTip("\n".join(errors))
         self.poll_boards()
@@ -1703,7 +1973,36 @@ class Sayona(QWidget):
             if due:
                 with self.db:
                     self.db.execute("UPDATE reminders SET notified=1 WHERE id=?", (due[0],))
-                self.tray.showMessage("Sayona reminder", due[1], QSystemTrayIcon.MessageIcon.Information)
+                self.notify("Sayona reminder", due[1])
+
+
+def initialize_database(db):
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS reminders (
+            id INTEGER PRIMARY KEY, title TEXT NOT NULL, due INTEGER NOT NULL,
+            done INTEGER NOT NULL DEFAULT 0, notified INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS alerted_headlines (headline TEXT PRIMARY KEY, alerted REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS sports_articles (
+            category TEXT NOT NULL, title TEXT NOT NULL, link TEXT NOT NULL,
+            source TEXT NOT NULL, published TEXT NOT NULL, published_at REAL NOT NULL,
+            PRIMARY KEY(category, link)
+        );
+        CREATE TABLE IF NOT EXISTS upcoming_games (
+            kickoff REAL NOT NULL, competition TEXT NOT NULL,
+            title TEXT NOT NULL, link TEXT NOT NULL,
+            PRIMARY KEY(kickoff, competition, title)
+        );
+        CREATE TABLE IF NOT EXISTS completed_games (
+            kickoff REAL NOT NULL, competition TEXT NOT NULL, title TEXT NOT NULL,
+            status TEXT NOT NULL, score TEXT NOT NULL, link TEXT NOT NULL,
+            PRIMARY KEY(kickoff, competition, title)
+        );
+        CREATE TABLE IF NOT EXISTS news (
+            title TEXT, link TEXT PRIMARY KEY, source TEXT, published TEXT, seen INTEGER
+        );
+    """)
 
 
 def main():
@@ -1717,36 +2016,12 @@ def main():
     if not lock.tryLock(0):
         return
     with sqlite3.connect(DATA / "sayona.sqlite3") as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS reminders (
-                id INTEGER PRIMARY KEY, title TEXT NOT NULL, due INTEGER NOT NULL,
-                done INTEGER NOT NULL DEFAULT 0, notified INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS alerted_headlines (headline TEXT PRIMARY KEY, alerted REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS sports_articles (
-                category TEXT NOT NULL, title TEXT NOT NULL, link TEXT NOT NULL,
-                source TEXT NOT NULL, published TEXT NOT NULL, published_at REAL NOT NULL,
-                PRIMARY KEY(category, link)
-            );
-            CREATE TABLE IF NOT EXISTS upcoming_games (
-                kickoff REAL NOT NULL, competition TEXT NOT NULL,
-                title TEXT NOT NULL, link TEXT NOT NULL,
-                PRIMARY KEY(kickoff, competition, title)
-            );
-            CREATE TABLE IF NOT EXISTS completed_games (
-                kickoff REAL NOT NULL, competition TEXT NOT NULL, title TEXT NOT NULL,
-                status TEXT NOT NULL, score TEXT NOT NULL, link TEXT NOT NULL,
-                PRIMARY KEY(kickoff, competition, title)
-            );
-            CREATE TABLE IF NOT EXISTS news (
-                title TEXT, link TEXT PRIMARY KEY, source TEXT, published TEXT, seen INTEGER
-            );
-        """)
+        initialize_database(db)
         window = Sayona(db)
         window.show()
         app.exec()
         window.timer.stop()
+        window.photos.close()
         window.badges.close()
         window.pool.shutdown(wait=False, cancel_futures=True)
         window.board_pool.shutdown(wait=False, cancel_futures=True)

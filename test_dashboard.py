@@ -1,0 +1,145 @@
+"""Offline interaction tests for the native Sayona dashboard."""
+from contextlib import ExitStack
+from datetime import datetime, timedelta
+from io import BytesIO
+import os
+import sqlite3
+import unittest
+from unittest.mock import patch
+
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+
+import design as ui
+import sayona as app
+
+
+class DashboardTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if os.name != "nt" and not os.environ.get("DISPLAY"):
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.qt = app.QApplication.instance() or app.QApplication([])
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        for name in ("refresh", "refresh_sports", "refresh_sports_news"):
+            stack.enter_context(patch.object(app.Sayona, name))
+        stack.enter_context(patch.object(app.QSystemTrayIcon, "show"))
+        stack.enter_context(patch.object(app, "bundled_football_results", return_value=[]))
+        stack.enter_context(patch.object(app, "bundled_sports_fixtures", return_value=[]))
+        stack.enter_context(patch("team_badges.bundled_logos", return_value={}))
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        app.initialize_database(self.db)
+        self.db.execute("INSERT INTO preferences VALUES ('sports_competitions', 'La Liga')")
+        self.window = w = app.Sayona(self.db)
+        self.addCleanup(self.shutdown)
+        w.timer.stop()
+        w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        w.floating.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        w.floating.chat.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        w.resize(1024, 660)
+        w.show()
+        w.navigation.setCurrentRow(1)
+        self.kickoff = datetime.now().astimezone() + timedelta(days=1)
+        w.bundled_fixtures = [(self.kickoff, "La Liga", "Home vs Away", "Scheduled", "", "", "pre")]
+        w.sport_buttons["Football"].click()
+        w.view_buttons["Upcoming"].click()
+        self.qt.processEvents()
+
+    def shutdown(self):
+        w = self.window
+        w.hide()
+        w.floating.hide()
+        w.badges.close()
+        w.photos.close()
+        for pool in (w.pool, w.board_pool, w.history_pool):
+            pool.shutdown(wait=False, cancel_futures=True)
+        w.deleteLater()
+        w.floating.deleteLater()
+        w.floating.chat.deleteLater()
+
+    def click_bell(self):
+        view = self.window.matches
+        rect = view.visualItemRect(view.item(2))
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton,
+                         pos=QPoint(rect.right()-22, rect.center().y()))
+        self.qt.processEvents()
+
+    def test_match_reminder_clicks_and_completion(self):
+        w = self.window
+        self.assertEqual(w.matches.item(2).data(ui.MATCH)[2], "Home vs Away")
+        self.click_bell()
+        self.assertEqual(self.db.execute("SELECT due FROM reminders WHERE done=0").fetchone()[0],
+                         int(self.kickoff.timestamp()) - 900)
+        w.show_sports()
+        self.assertTrue(w.matches.item(2).data(ui.BOOKED))
+        self.click_bell()
+        self.assertFalse(w.matches.item(2).data(ui.BOOKED))
+        self.assertIsNone(self.db.execute("SELECT id FROM reminders WHERE done=0").fetchone())
+        w.lead.setCurrentIndex(0)
+        self.click_bell()
+        self.assertEqual(self.db.execute("SELECT due FROM reminders WHERE done=0").fetchone()[0],
+                         int(self.kickoff.timestamp()))
+        w.task_list.setCurrentRow(0)
+        w.complete_task()
+        self.assertFalse(w.matches.item(2).data(ui.BOOKED))
+
+    def test_postponed_fixture_stays_unavailable_after_reload(self):
+        w = self.window
+        row = (self.kickoff, "La Liga", "Home vs Away", "Postponed", "", "", "pre")
+        w.cache_upcoming_games([row])
+        w.show_sports()
+        self.assertFalse(ui.can_remind(w.matches.item(2).data(ui.MATCH)))
+
+    def test_navigation_and_filtering(self):
+        w = self.window
+        self.assertTrue(w.sports_news.isVisible())
+        w.preferences_toggle.click()
+        self.assertTrue(w.sports_choices.isVisible())
+        self.assertEqual(w.selected_competitions(), ["La Liga"])
+        w.following.click()
+        self.assertEqual(len(w.visible_matches), 1)
+        w.match_search.setText("missing")
+        self.assertFalse(w.visible_matches)
+        w.sport_buttons["Cricket"].click()
+        self.assertTrue(w.sports_scope.isVisible())
+        self.assertEqual(w.sports_news_filter.currentText(), "Cricket")
+        w.settings_button.click()
+        w.navigation.setCurrentRow(1)
+        self.assertEqual(w.tabs.currentWidget(), w.sports_tab)
+
+    def test_quick_chat_uses_local_clock(self):
+        w = self.window
+        w.floating.edit.setText("what time is it")
+        w.floating.send()
+        w.assistant_pending[1].result(timeout=3)
+        w.finish_assistant_reply()
+        self.assertIn(str(datetime.now().year), w.floating.reply)
+        self.assertEqual(w.tabs.currentWidget(), w.sports_tab)
+
+    def test_news_photos_are_optional(self):
+        xml = b"""<rss xmlns:media="http://search.yahoo.com/mrss/"><channel><item>
+        <title>Example</title><link>https://example.org/</link>
+        <media:thumbnail url="https://ichef.bbci.co.uk/test.jpg"/></item></channel></rss>"""
+        with patch.object(app, "urlopen", side_effect=lambda *a, **kw: BytesIO(xml)):
+            plain, _ = app.headlines({"BBC": "feed"})
+            with_image, _ = app.headlines({"BBC": "feed"}, photos=True)
+        self.assertEqual(len(plain[0]), 4)
+        self.window.store_news(with_image, app.time.time())
+        self.window.render_news()
+        self.assertEqual(self.window.news.item(0).data(ui.ARTICLE)[2], with_image[0][4])
+
+
+class SportsDisplayTest(unittest.TestCase):
+    def test_compact_scores(self):
+        self.assertEqual(ui.score_text("2–1"), "2 – 1")
+        self.assertEqual(ui.score_text("ARS 4   |   BOU 1"), "4 – 1")
+        self.assertEqual(ui.score_text("ABC 194/5 | DEF 170/7"), "")
+
+    def test_uncertain_match_has_no_bell(self):
+        tomorrow = datetime.now().astimezone() + timedelta(days=1)
+        self.assertFalse(ui.can_remind((tomorrow, "", "", "Time TBD", "", "", "pre")))
+        self.assertFalse(ui.can_remind((tomorrow, "", "", "Postponed", "", "", "pre")))
