@@ -74,6 +74,19 @@ through local text commands. Click the tray icon for a quick briefing or
 right-click for startup settings and Quit. Sports includes Live, Upcoming,
 Results, and a searchable competition list under Preferences.
 
+## Open a Windows app
+
+Choose **Assistant → Open app** or type "Open Spotify" in either chat. For voice,
+click the microphone, dictate the command, check the text and press Enter.
+"Is Spotify open?" only checks its status. "Show open apps" lists open windows.
+
+The local launcher handles Spotify, Chrome, Edge, Brave, Firefox, Opera, VS Code,
+Steam, File Explorer, Notepad and Calculator. It checks standard installation
+paths and can use the Spotify protocol for the Microsoft Store edition. Menu
+entries list supported apps, including those that may not be installed.
+Launching works without Ollama or an internet connection. A launch response
+means Windows accepted the request. Playback and song selection are separate.
+
 ## Local Ollama assistant
 
 Start Ollama with qwen2.5:3b already installed, then open the Assistant tab.

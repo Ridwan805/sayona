@@ -52,6 +52,7 @@ class DashboardTest(unittest.TestCase):
     def shutdown(self):
         w = self.window
         w.hide()
+        self.qt.processEvents()  # Drain deferred UI callbacks while the test database is open.
         w.floating.hide()
         w.badges.close()
         w.photos.close()
@@ -110,6 +111,31 @@ class DashboardTest(unittest.TestCase):
         w.settings_button.click()
         w.navigation.setCurrentRow(1)
         self.assertEqual(w.tabs.currentWidget(), w.sports_tab)
+
+    @patch("sayona.ollama_reply")
+    @patch("app_launcher.launch", return_value="Opening Spotify.")
+    def test_spotify_commands_menu_and_floating_chat(self, launch, ollama):
+        w = self.window
+        w.navigation.setCurrentRow(5)
+        for step in ("open spotify", "Sayona, open Spotify.", "menu", "floating"):
+            launch.reset_mock()
+            if step == "menu":
+                next(action for action in w.launch_button.menu().actions() if action.text() == "Spotify").trigger()
+            elif step == "floating":
+                w.floating.edit.setText("please launch Spotify")
+                w.floating.send()
+            else:
+                w.command.setText(step)
+                w.command.returnPressed.emit()
+            self.assertFalse(w.launch_button.isEnabled())
+            w.assistant_pending[1].result(timeout=3)
+            w.finish_assistant_reply()
+            launch.assert_called_once_with("Spotify")
+            self.assertTrue(w.launch_button.isEnabled())
+            self.assertIn("Opening Spotify.", w.conversation.item(w.conversation.count()-1).text())
+        self.assertEqual(w.floating.reply, "Opening Spotify.")
+        self.assertEqual(w.chat_history, [])
+        ollama.assert_not_called()
 
     def test_quick_chat_uses_local_clock(self):
         w = self.window
