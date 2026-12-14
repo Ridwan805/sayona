@@ -18,7 +18,7 @@ from PySide6.QtCore import QDateTime, QTime, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QIcon, QPainter, QPixmap, QRadialGradient, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QCheckBox, QDateEdit, QTimeEdit, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMenu, QPushButton, QSystemTrayIcon, QTabWidget,
+    QListWidgetItem, QMenu, QPushButton, QSplitter, QSystemTrayIcon, QTabWidget,
     QVBoxLayout, QWidget,
 )
 
@@ -261,8 +261,8 @@ RESULT_DAYS = 90
 FOOTBALL_HISTORY = {"Premier League": "en.1", "La Liga": "es.1"}
 
 
-def bundled_football_fixtures():
-    archive = Path(__file__).with_name("football-fixtures.jsonl")
+def bundled_sports_fixtures():
+    archive = Path(__file__).with_name("sports-fixtures.jsonl")
     if not archive.is_file():
         return []
     return [
@@ -593,14 +593,18 @@ class Sayona(QWidget):
         tabs.addTab(alerts, "News Alerts")
         sports = QWidget()
         sports_columns = QHBoxLayout(sports)
-        matches_column = QVBoxLayout()
-        sports_columns.addLayout(matches_column, 3)
+        sports_split = QSplitter(Qt.Orientation.Horizontal)
+        sports_split.setChildrenCollapsible(False)
+        sports_columns.addWidget(sports_split)
+        match_panel = QWidget()
+        matches_column = QVBoxLayout(match_panel)
+        sports_split.addWidget(match_panel)
         preferences = QWidget()
         preferences.setObjectName("summaryCard")
         preferences.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         sports_layout = QVBoxLayout(preferences)
-        preferences.setMaximumWidth(365)
-        sports_columns.addWidget(preferences, 2)
+        sports_split.addWidget(preferences)
+        sports_split.setSizes([680, 320])
         preferences_title = QLabel("Followed competitions")
         preferences_title.setObjectName("sectionHeading")
         sports_layout.addWidget(preferences_title)
@@ -642,18 +646,25 @@ class Sayona(QWidget):
         self.sports_choices.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         picker_label.setBuddy(self.sports_choices)
         self.sports_choices.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
-        self.sports_choices.setFixedHeight(138)
+        self.sports_choices.setMinimumHeight(90)
         self.sports_choices.setAccessibleName("Select sports competitions")
         selected = set(self.preference("sports_competitions", DEFAULT_SPORTS).split("|"))
         for name in SPORTS:
             item = QListWidgetItem(name, self.sports_choices)
             item.setData(Qt.ItemDataRole.UserRole, name)
             item.setSelected(name in selected)
-        sports_layout.addWidget(self.sports_choices)
+        picker_split = QSplitter(Qt.Orientation.Vertical)
+        picker_split.setChildrenCollapsible(False)
+        sports_layout.addWidget(picker_split, 1)
+        picker_split.addWidget(self.sports_choices)
+        picker_footer = QWidget()
+        picker_split.addWidget(picker_footer)
+        footer_layout = QVBoxLayout(picker_footer)
+        footer_layout.setContentsMargins(0, 0, 0, 0)
         self.selection_feedback = QLabel()
         self.selection_feedback.setWordWrap(True)
         self.selection_feedback.setObjectName("muted")
-        sports_layout.addWidget(self.selection_feedback)
+        footer_layout.addWidget(self.selection_feedback)
         self.sports_choices.itemSelectionChanged.connect(self.show_competition_selection)
         self.show_competition_selection()
         self.competition_search.textChanged.connect(self.filter_competitions)
@@ -670,7 +681,9 @@ class Sayona(QWidget):
         sports_save = QPushButton("Save & refresh")
         sports_save.clicked.connect(self.save_sports)
         sports_controls.addWidget(sports_save)
-        sports_layout.addLayout(sports_controls)
+        footer_layout.addLayout(sports_controls)
+        footer_layout.addStretch()
+        picker_split.setSizes([280, 130])
         self.sports_status = QLabel("Scores and fixtures use your Windows time zone.")
         self.sports_status.setWordWrap(True)
         matches_column.addWidget(self.sports_status)
@@ -678,12 +691,32 @@ class Sayona(QWidget):
         self.matches = ScrollList()
         self.matches.setWordWrap(True)
         self.matches.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        matches_column.addWidget(self.matches, 3)
-        sports_layout.addStretch()
-        matches_column.addWidget(QLabel("Sports headlines"))
+        content_split = QSplitter(Qt.Orientation.Vertical)
+        content_split.setChildrenCollapsible(False)
+        matches_column.addWidget(content_split, 1)
+        content_split.addWidget(self.matches)
+        news_panel = QWidget()
+        news_layout = QVBoxLayout(news_panel)
+        news_layout.setContentsMargins(0, 0, 0, 0)
+        news_layout.addWidget(QLabel("Sports headlines"))
         self.sports_news = ScrollList()
         self.sports_news.setWordWrap(True)
-        matches_column.addWidget(self.sports_news, 2)
+        news_layout.addWidget(self.sports_news)
+        content_split.addWidget(news_panel)
+        content_split.setSizes([380, 150])
+        for splitter, preference in (
+            (sports_split, "sports_panel_sizes"),
+            (picker_split, "competition_panel_sizes"),
+            (content_split, "sports_list_sizes"),
+        ):
+            splitter.setHandleWidth(8)
+            splitter.setStyleSheet("QSplitter::handle {background: #46566c; border-radius: 3px;}")
+            sizes = self.preference(preference)
+            if sizes:
+                splitter.setSizes([int(size) for size in sizes.split(",")])
+            splitter.splitterMoved.connect(
+                lambda _pos, _index, split=splitter, key=preference: self.save_sports_panel_size(key, split)
+            )
         for listing in (self.matches, self.sports_news):
             listing.itemActivated.connect(self.open_sports_link)
         self.sports_tab = sports
@@ -781,7 +814,7 @@ class Sayona(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(1000)
         self.save_completed_games(bundled_football_results())
-        self.bundled_fixtures = bundled_football_fixtures()
+        self.bundled_fixtures = bundled_sports_fixtures()
         self.show_sports(*self.sports_cache)
         self.render_news()
         self.render_tasks()
@@ -1077,6 +1110,30 @@ class Sayona(QWidget):
         self.sports_status.setText("Checking scores and fixtures…")
         self.sports_pending = self.pool.submit(sports_data, competitions, datetime.now().date())
 
+    def save_sports_panel_size(self, key, splitter):
+        with self.db:
+            self.set_preference(key, ",".join(map(str, splitter.sizes())))
+
+    def cache_upcoming_games(self, matches):
+        with self.db:
+            self.db.execute("DELETE FROM upcoming_games WHERE kickoff <= ?", (time.time(),))
+            self.db.executemany("""
+                INSERT INTO upcoming_games(kickoff, competition, title, link)
+                VALUES (?,?,?,?)
+                ON CONFLICT(kickoff, competition, title) DO UPDATE SET link=excluded.link
+            """, [(kickoff.timestamp(), competition, title, link)
+                  for kickoff, competition, title, _, _, link, state in matches if state == "pre"])
+
+    def cached_upcoming_games(self, now):
+        return [
+            (datetime.fromtimestamp(kickoff).astimezone(), competition, title,
+             "Scheduled · saved fixture", "", link, "pre")
+            for kickoff, competition, title, link in self.db.execute(
+                "SELECT kickoff,competition,title,link FROM upcoming_games WHERE kickoff>?",
+                (now.timestamp(),),
+            )
+        ]
+
     def save_completed_games(self, matches):
         with self.db:
             self.db.executemany("""
@@ -1111,12 +1168,13 @@ class Sayona(QWidget):
         followed = [row for row in matches if not terms or any(term in row[2].casefold() for term in terms)]
         live = [row for row in followed if row[6] == "in"]
         now = datetime.now().astimezone()
-        published = self.bundled_fixtures
-        feed_days = {(row[1], row[0].date()) for row in matches if row[6] == "pre"}
-        upcoming = sorted(
-            [row for row in matches if row[6] == "pre" and row[0] >= now]
-            + [row for row in published if row[0] >= now and (row[1], row[0].date()) not in feed_days]
-        )
+        upcoming_by_event = {}
+        for row in [*self.bundled_fixtures, *self.cached_upcoming_games(now)]:
+            kickoff, competition, title, *_ = row
+            if kickoff >= now:
+                teams = tuple(sorted(re.split(r"\s+(?:vs\.?|at)\s+", title.casefold())))
+                upcoming_by_event[competition, kickoff.timestamp(), teams] = row
+        upcoming = sorted(upcoming_by_event.values())
         if self.fixtures_scope.currentIndex() == 1:
             selected = self.preference("sports_competitions", DEFAULT_SPORTS).split("|")
             upcoming = [row for row in upcoming if row[1] in selected
@@ -1291,6 +1349,7 @@ class Sayona(QWidget):
                 matches, articles, _ = self.sports_cache
                 result = (matches, articles, [str(error)])
             self.save_completed_games(result[0])
+            self.cache_upcoming_games(result[0])
             if self.sports_last:
                 self.show_sports(*result)
         self.poll_sports_history()
@@ -1327,6 +1386,11 @@ def main():
             );
             CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS alerted_headlines (headline TEXT PRIMARY KEY, alerted REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS upcoming_games (
+                kickoff REAL NOT NULL, competition TEXT NOT NULL,
+                title TEXT NOT NULL, link TEXT NOT NULL,
+                PRIMARY KEY(kickoff, competition, title)
+            );
             CREATE TABLE IF NOT EXISTS completed_games (
                 kickoff REAL NOT NULL, competition TEXT NOT NULL, title TEXT NOT NULL,
                 status TEXT NOT NULL, score TEXT NOT NULL, link TEXT NOT NULL,
