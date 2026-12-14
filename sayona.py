@@ -261,6 +261,18 @@ RESULT_DAYS = 90
 FOOTBALL_HISTORY = {"Premier League": "en.1", "La Liga": "es.1"}
 
 
+def bundled_football_fixtures():
+    archive = Path(__file__).with_name("football-fixtures.jsonl")
+    if not archive.is_file():
+        return []
+    return [
+        (datetime.fromisoformat(kickoff).astimezone(), competition, f"{home} vs {away}",
+         "Scheduled · published fixture", "", url, "pre")
+        for kickoff, competition, home, away, url in
+        (json.loads(line) for line in archive.read_text(encoding="utf-8-sig").splitlines() if line)
+    ]
+
+
 def bundled_football_results():
     archive = Path(__file__).with_name("football-results.jsonl")
     if not archive.is_file():
@@ -611,6 +623,10 @@ class Sayona(QWidget):
         matches_column.addWidget(self.sports_view)
         self.results_scope = QComboBox()
         self.results_scope.addItems(["All saved results", "Followed competitions and teams"])
+        self.fixtures_scope = QComboBox()
+        self.fixtures_scope.addItems(["All available fixtures", "Followed competitions and teams"])
+        self.fixtures_scope.currentTextChanged.connect(lambda _: self.show_sports(*self.sports_cache))
+        matches_column.addWidget(self.fixtures_scope)
         self.results_scope.currentTextChanged.connect(lambda _: self.show_sports(*self.sports_cache))
         matches_column.addWidget(self.results_scope)
         picker_header = QHBoxLayout()
@@ -765,6 +781,7 @@ class Sayona(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(1000)
         self.save_completed_games(bundled_football_results())
+        self.bundled_fixtures = bundled_football_fixtures()
         self.show_sports(*self.sports_cache)
         self.render_news()
         self.render_tasks()
@@ -1093,7 +1110,18 @@ class Sayona(QWidget):
         today = datetime.now().date()
         followed = [row for row in matches if not terms or any(term in row[2].casefold() for term in terms)]
         live = [row for row in followed if row[6] == "in"]
-        upcoming = [row for row in followed if row[6] == "pre" and row[0].date() >= today]
+        now = datetime.now().astimezone()
+        published = self.bundled_fixtures
+        feed_days = {(row[1], row[0].date()) for row in matches if row[6] == "pre"}
+        upcoming = sorted(
+            [row for row in matches if row[6] == "pre" and row[0] >= now]
+            + [row for row in published if row[0] >= now and (row[1], row[0].date()) not in feed_days]
+        )
+        if self.fixtures_scope.currentIndex() == 1:
+            selected = self.preference("sports_competitions", DEFAULT_SPORTS).split("|")
+            upcoming = [row for row in upcoming if row[1] in selected
+                        and (not terms or any(term in row[2].casefold() for term in terms))]
+        self.fixtures_scope.setVisible(mode == "Upcoming")
         self.results_scope.setVisible(mode == "Results")
         followed_only = self.results_scope.currentIndex() == 1
         results = [row for row in self.completed_games(followed_only) if (
