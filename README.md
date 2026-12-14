@@ -85,3 +85,14 @@ Keep football-results.jsonl next to sayona.py. It contains available Premier
 League and Champions League finals from September to 13 December 2026.
 Sayona imports it at launch and displays scores in the rolling 90-day view.
 Follow both competitions and clear the team filter to see all their scores.
+
+## Sports refresh and offline results
+
+Sayona checks your followed competitions at launch and after sleep. It
+refreshes approximately every minute while Briefing or Sports is visible,
+and every five minutes in the background. Unavailable feeds retry
+automatically. Offline, open Sports > Results to see saved finals.
+
+The included archive also covers La Liga, including Real Madrid 5–0 Osasuna
+on 13 December 2026. Select La Liga in Sports > Preferences and click
+Save & refresh if you are already using a custom competition list.
