@@ -1,11 +1,15 @@
 """Route sports questions to public feeds without sending the chat to a search engine."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
+import json
+from pathlib import Path
+from urllib.request import urlopen
 import re
 import unicodedata
 
-from scoreboards import BoardRows, FEEDS, SPORTS, fetch_board, follows, sport_of, unique_finals
+from scoreboards import BoardRows, FEEDS, SPORTS, fetch_board, follows, sport_of, unique_finals, team_key
 
 
 def normalize(text):
@@ -54,7 +58,7 @@ to today todays tomorrow tomorrows tonight tonights yesterday yesterdays up us w
 which who whos will with would you your vs versus fixtures fixture results result scores score matches match
 games game live schedule schedules scheduled kickoff upcoming next news headlines headline updates update won
 winner last previous recent date dates team teams sports football soccer cricket tournament tournaments league scoreboard right now ongoing
-leagues sport check out been so far between going played current give final finals""".split())
+kick off kickoff start scheduled against versus happening held take place at timing timings leagues sport check out been so far between going played current give final finals""".split())
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,7 @@ class Query:
     start: date
     end: date
     terms: tuple = ()
+    zone: timezone | None = None
 
     @property
     def label(self):
@@ -94,8 +99,97 @@ class Query:
         return all(term in words for term in self.terms)
 
 
-def parse_query(prompt, today):
+BDT = timezone(timedelta(hours=6), "BDT")
+ZONE_PATTERN = r"\b(?:bdt|bdst|bangladesh (?:standard )?time|dhaka time|bd time|gmt|utc)\b"
+
+
+def requested_zone(prompt):
+    match = re.search(ZONE_PATTERN, normalize(prompt))
+    if not match:
+        return None
+    return timezone.utc if match[0] in ("gmt", "utc") else BDT
+
+
+def time_followup(prompt):
     text = normalize(prompt)
+    zone = requested_zone(prompt)
+    if zone and re.fullmatch(
+            r"(?:(?:and|convert|it|that|this|to|in|please|what|is|time|kickoff|the|match|show|me|tell|can|you|give|when|at) )*"
+            + ZONE_PATTERN + r"(?: please)?", text):
+        return zone
+    return None
+
+
+def kickoff_lines(rows, zone):
+    if not rows:
+        return "I don't have a verified kickoff to convert. Ask for the two teams or competition.", []
+    lines = []
+    for row in rows:
+        kickoff, competition, title, status, _, link, _ = row
+        if status.startswith("Final ·") or "TBD" in status:
+            stamp = "Kickoff time unavailable"
+        else:
+            stamp = kickoff.astimezone(zone).strftime("%a %d %b %Y, %I:%M %p %Z")
+        lines.append((f"{title}\n{competition} · {stamp}", link, row))
+    return "Kickoff times for the previous matches", lines
+
+
+@lru_cache(maxsize=1)
+def league_teams():
+    """Resolve known clubs from the same local roster used for team badges."""
+    root = Path(__file__).parent
+    try:
+        logos = json.loads((root / "team-logos.json").read_text(encoding="utf8"))["Football"]
+        fixtures = (root / "sports-fixtures.jsonl").read_text(encoding="utf-8-sig").splitlines()
+        clubs = {}
+        for line in fixtures:
+            _, league, home, away, _ = json.loads(line)
+            if league in ("Premier League", "La Liga"):
+                for team in (home, away):
+                    image = logos.get(team_key(team), "")
+                    match = re.fullmatch(r"soccer/500/(\d+)\.png", image)
+                    if match:
+                        clubs[normalize(team)] = (league, match[1])
+        return clubs
+    except (OSError, KeyError, ValueError):
+        return {}
+
+
+def league_pair(query):
+    if query.mode != "upcoming" or query.name not in ("Football", "La Liga", "Premier League"):
+        return None
+    clubs = league_teams()
+    for i in range(1, len(query.terms)):
+        first = clubs.get(" ".join(query.terms[:i]))
+        second = clubs.get(" ".join(query.terms[i:]))
+        if first and second and first[0] == second[0] and query.name in ("Football", first[0]):
+            return first
+    return None
+
+
+def league_schedule(league, team_id):
+    slug = {"Premier League": "eng.1", "La Liga": "esp.1"}[league]
+    url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/teams/{team_id}/schedule?fixture=true"
+    with urlopen(url, timeout=10) as response:
+        events = json.load(response)["events"]
+    rows = []
+    for event in events:
+        try:
+            contest = event["competitions"][0]
+            if contest["status"]["type"]["state"] != "pre" or contest.get("timeValid") is False:
+                continue
+            sides = {t["homeAway"]: t["team"]["displayName"] for t in contest["competitors"]}
+            title = f"{sides['home']} vs {sides['away']}"
+            kickoff = datetime.fromisoformat(event["date"]).astimezone()
+            link = next((x["href"] for x in event.get("links", []) if x.get("href", "").startswith("https://")), "")
+            rows.append((kickoff, league, title, "Scheduled · subject to change", "", link, "pre"))
+        except (KeyError, IndexError, ValueError, TypeError, AttributeError):
+            continue
+    return rows
+
+
+def parse_query(prompt, today):
+    text = re.sub(ZONE_PATTERN, " ", normalize(prompt)).strip()
     if re.search(r"\b(weather|remind|reminder|open|launch|install|close|explain|rules|history of|how to)\b", text):
         return None
     for alias, name in ALIASES.items():
@@ -111,7 +205,13 @@ def parse_query(prompt, today):
             break
     else:
         rest = text
-    has_intent = INTENT.search(text)
+    clubs = [team for team in league_teams() if re.search(rf"\b{re.escape(team)}\b", text)]
+    has_intent = INTENT.search(text) or re.search(r"\b(kick off|kickoff|versus|scheduled|start time)\b", text)
+    if len(clubs) >= 2 or (clubs and re.search(r"\b(time|when|start|kick off|against)\b", text)):
+        name = name or "Football"
+        has_intent = True
+    elif clubs and has_intent:
+        name = name or "Football"
     # Explicit "sports news for ..." is also available for niche sports.
     custom = re.fullmatch(r"(?:show me |get |give me )?sports news (?:for|about|on) ([a-z]+(?: [a-z]+){0,3})", text)
     if not name and custom:
@@ -129,7 +229,8 @@ def parse_query(prompt, today):
         mode = "live"
     elif re.search(r"\b(results?|won|winner|previous|last|finished|final scores?)\b", text):
         mode = "results"
-    elif re.search(r"\b(upcoming|next|when|fixtures?|schedule)\b", text):
+    elif (re.search(r"\b(upcoming|next|when|fixtures?|schedule|scheduled|kickoff|kick off|start time)\b", text)
+          or (clubs and ("time" in text.split() or len(clubs) >= 2) and not re.search(r"\b(scores?|played)\b", text))):
         mode = "upcoming"
     else:
         mode = "today"
@@ -159,7 +260,7 @@ def parse_query(prompt, today):
         for fmt in ("t20i", "odi", "t20", "test"):
             if fmt in text.split() and fmt not in terms:
                 terms += (fmt,)
-    return Query(name, mode, start, end, terms)
+    return Query(name, mode, start, end, terms, requested_zone(prompt))
 
 
 def retrieve(query, checked):
@@ -168,11 +269,14 @@ def retrieve(query, checked):
     keys = [(feed, query.start + timedelta(days=i-1))
             for i in range(days) for feed in query.feeds()]
     keys = [key for key in keys if key not in checked]
-    if not keys:
+    pair = league_pair(query)
+    if not keys and not pair:
         return [], 0
     rows, failures = BoardRows(), 0
     with ThreadPoolExecutor(max_workers=6) as pool:
         jobs = [pool.submit(fetch_board, *key) for key in keys]
+        if pair:
+            jobs.append(pool.submit(league_schedule, *pair))
         for job in as_completed(jobs):
             try:
                 rows.extend(job.result())
@@ -234,15 +338,23 @@ def match_lines(query, fresh, saved, failures, now):
         kickoff, competition, title, status, score, link, state = row
         if i == len(visible):
             lines.append(("After midnight · next local day", ""))
-        stamp = kickoff.strftime("%a %d %b" if status.startswith("Final ·") else "%a %d %b, %I:%M %p")
+        if status.startswith("Final ·"):
+            stamp = kickoff.strftime("%a %d %b %Y")
+        elif "TBD" in status:
+            stamp = kickoff.strftime("%a %d %b %Y · time pending")
+        else:
+            stamp = kickoff.astimezone(query.zone).strftime("%a %d %b %Y, %I:%M %p") if query.zone else kickoff.strftime("%a %d %b %Y, %I:%M %p")
         if state == "pre" and kickoff < now:
             status = "Awaiting update"
         detail = " · ".join(filter(None, (competition, status, score)))
         lines.append((f"{stamp}   {title}\n{detail}", link, row))
-    source = "ESPN and saved games · local time"
+    source = "ESPN and saved games"
     if failures:
         source = "Some feeds unavailable · saved games included"
-    return f"{query.label} · {source} · {now:%I:%M %p}", lines
+    if query.zone:
+        now = now.astimezone(query.zone)
+    zone = "BDT" if now.utcoffset() == timedelta(hours=6) else now.strftime("UTC%z")
+    return f"{query.label} · {source} · {now:%d %b %Y, %I:%M %p} {zone}", lines
 
 
 def news_lines(query, articles, saved, errors):

@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from scoreboards import parse_board, sport_of, team_key
-from sports_assistant import match_lines, news_lines, parse_query, retrieve
+from sports_assistant import BDT, kickoff_lines, league_pair, match_lines, news_lines, parse_query, retrieve, time_followup
 from team_badges import bundled_logos
 from test_scoreboards import board, event
 
@@ -82,3 +82,33 @@ class SportsChat(unittest.TestCase):
         for _, competition, title, *_ in games:
             for name in title.split(" vs "):
                 self.assertIn((sport_of(competition), team_key(name)), logos)
+
+    def test_kickoff_followup_and_midnight(self):
+        self.assertEqual(time_followup("in BDT?"), BDT)
+        self.assertEqual(time_followup("in Bangladesh time please"), BDT)
+        self.assertIsNone(time_followup("When is Liverpool vs Man City in BDT?"))
+        kickoff = datetime.fromisoformat("2026-12-31T20:00:00+00:00")
+        match = (kickoff, "Premier League", "A vs B", "Scheduled", "", "", "pre")
+        _, lines = kickoff_lines([match], BDT)
+        self.assertIn("01 Jan 2027, 02:00 AM BDT", lines[0][0])
+        self.assertIn("verified kickoff", kickoff_lines([], BDT)[0])
+
+    def test_today_is_not_next_meeting(self):
+        fixture = (datetime.fromisoformat("2027-05-08T14:00:00+00:00"), "Premier League",
+                   "Manchester City vs Liverpool", "Scheduled", "", "", "pre")
+        today = parse_query("When is Liverpool vs Man City today?", self.today)
+        self.assertIsNone(league_pair(today))
+        _, lines = match_lines(today, [], [fixture], 0, self.now)
+        self.assertIn("No matching games", lines[0][0])
+        upcoming = parse_query("What time is the match between Liverpool and Manchester City in BDT?", self.today)
+        self.assertEqual(league_pair(upcoming), ("Premier League", "364"))
+        _, lines = match_lines(upcoming, [fixture], [], 0, self.now)
+        self.assertIn("08 May 2027, 08:00 PM", lines[-1][0])
+
+    def test_clock_uses_system_date_without_model(self):
+        import sayona
+        with patch.object(sayona, "ollama_reply") as model, patch.object(sayona, "datetime") as clock:
+            clock.now.return_value = self.now
+            answer = sayona.Sayona.local_answer("What year is it?", [], "")
+            self.assertIn("14 December 2026", answer)
+            model.assert_not_called()

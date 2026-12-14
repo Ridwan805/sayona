@@ -418,6 +418,7 @@ class Sayona(QWidget):
         self.pending = None
         self.assistant_pending = None
         self.chat_history = []
+        self.last_matches = []
         self.board_pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
         self.board_jobs = {}
         self.board_checked = {}
@@ -929,6 +930,15 @@ class Sayona(QWidget):
         self.conversation.scrollToBottom()
         self.command.setEnabled(False)
         self.command.setPlaceholderText("Sayona is checking…")
+        zone = sports_chat.time_followup(prompt)
+        if zone:
+            self.display_reply(*sports_chat.kickoff_lines(self.last_matches, zone))
+            return
+        if re.fullmatch(r"(?:what time is (?:it|the (?:game|match))|when (?:is it|does it start)|kickoff time)",
+                        sports_chat.normalize(prompt)) and self.last_matches:
+            self.display_reply(*sports_chat.kickoff_lines(self.last_matches, datetime.now().astimezone().tzinfo))
+            return
+        self.last_matches = []
         apps = app_query(prompt)
         if apps is not None:
             self.assistant_pending = (None, self.pool.submit(running_app_answer, apps))
@@ -948,6 +958,10 @@ class Sayona(QWidget):
                 job = self.pool.submit(sports_chat.retrieve, query, checked)
             self.assistant_pending = (query, job)
             return
+        if re.search(r"\b(match|kickoff|fixture|game time)\b", prompt, re.I) and re.search(
+                r"\b(when|today|tomorrow|time|kickoff|starts?|scheduled)\b", prompt, re.I):
+            self.display_reply("Which teams or competition should I check? I need a fixture to confirm the kickoff.", [])
+            return
         headline = self.news.item(0)
         context = (
             f"Latest headline: {headline.text().splitlines()[0] if headline else 'Unavailable'}\n"
@@ -960,11 +974,19 @@ class Sayona(QWidget):
 
     @staticmethod
     def local_answer(prompt, history, context):
+        now = datetime.now().astimezone()
+        words = sports_chat.normalize(prompt)
+        if re.fullmatch(r"(?:what(?:s| is)? (?:the )?(?:current )?(?:date|time|day|year)(?: is it| today| now| right now)?|"
+                        r"what(?:s| is) todays date|today s date|todays date|what year are we in|what day is today)", words):
+            return now.strftime("It’s %A, %d %B %Y, %I:%M %p (UTC%z).")
         answer = weather_reply(prompt)
         if answer is not None:
             return answer
         system = (
             "You are Sayona, a local Windows assistant. Keep replies concise. "
+            f"The current PC date and time are {now:%A, %d %B %Y, %I:%M %p UTC%z}. "
+            "Use this clock over earlier chat messages. Never invent sports fixtures, dates, scores or kickoffs. "
+            "If a match is unverified ask for the two teams or league. "
             "For open app names, suggest the Show open apps button in Assistant. "
             "You cannot operate apps, send email or see the screen in this build. "
             "Never claim to have performed an action or checked a live app yourself. "
@@ -1012,15 +1034,19 @@ class Sayona(QWidget):
             answer = future.result()
             if isinstance(prompt, sports_chat.Query):
                 answer, lines = self.sports_reply(prompt, answer)
+                self.last_matches = [line[2] for line in lines if len(line) == 3]
         except Exception:
             answer = "I couldn't finish that check. Try again."
-        self.show_apps.setEnabled(True)
         # App snapshots are displayed in this session only, outside Ollama history.
         if isinstance(prompt, str):
             self.chat_history = self.chat_history[-8:] + [
                 {"role": "user", "content": prompt},
                 {"role": "assistant", "content": answer},
             ]
+        self.display_reply(answer, lines)
+
+    def display_reply(self, answer, lines):
+        self.show_apps.setEnabled(True)
         header = QListWidgetItem(f"Sayona · {answer}")
         self.conversation.addItem(header)
         for text, url, *match in lines:
@@ -1502,7 +1528,7 @@ class Sayona(QWidget):
                 count += 1
                 if mode == "Results" and count > self.result_limit:
                     continue
-                heading = label if mode in ("Today", "Live") else kickoff.strftime("%A, %d %B")
+                heading = label if mode in ("Today", "Live") else kickoff.strftime("%A, %d %B %Y")
                 if heading != last_heading and label != "Live now":
                     header = QListWidgetItem(heading)
                     header.setFlags(Qt.ItemFlag.NoItemFlags)
