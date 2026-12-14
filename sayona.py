@@ -64,6 +64,26 @@ SPORT_NEWS = {
     "baseball": ("ESPN MLB", "https://www.espn.com/espn/rss/mlb/news"),
     "football": ("ESPN NFL", "https://www.espn.com/espn/rss/nfl/news"),
 }
+SPORT_NEWS_GROUPS = {
+    "Cricket": dict([SPORT_NEWS["cricket"], (
+        "ESPNcricinfo", "https://www.espncricinfo.com/rss/content/story/feeds/0.xml"
+    )]),
+    "Football": dict([SPORT_NEWS["soccer"]]),
+    "Basketball": dict([SPORT_NEWS["basketball"]]),
+    "Tennis": dict([SPORT_NEWS["tennis"]]),
+    "Motorsport": dict([SPORT_NEWS["racing"]]),
+    "Golf": dict([SPORT_NEWS["golf"]]),
+    "MMA": dict([SPORT_NEWS["mma"]]),
+    "Ice hockey": dict([SPORT_NEWS["hockey"]]),
+    "Baseball": dict([SPORT_NEWS["baseball"]]),
+    "American football": dict([SPORT_NEWS["football"]]),
+    "Rugby": {"BBC Rugby Union": "https://feeds.bbci.co.uk/sport/rugby-union/rss.xml",
+              "BBC Rugby League": "https://feeds.bbci.co.uk/sport/rugby-league/rss.xml"},
+    "Athletics": {"BBC Athletics": "https://feeds.bbci.co.uk/sport/athletics/rss.xml"},
+    "Cycling": {"BBC Cycling": "https://feeds.bbci.co.uk/sport/cycling/rss.xml"},
+    "Other sports": {"BBC Sport": "https://feeds.bbci.co.uk/sport/rss.xml",
+                     "Guardian Sport": "https://www.theguardian.com/uk/sport/rss"},
+}
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Sayona"
 STARTUP = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup/Sayona.vbs"
 
@@ -192,6 +212,23 @@ def headlines(feeds=FEEDS):
     return rows, errors
 
 
+def sports_headlines():
+    articles, errors = [], []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = {pool.submit(headlines, {source: url}): category
+                for category, feeds in SPORT_NEWS_GROUPS.items() for source, url in feeds.items()}
+        for job in concurrent.futures.as_completed(jobs):
+            rows, failures = job.result()
+            errors.extend(failures)
+            for title, link, source, published in rows:
+                try:
+                    published_at = parsedate_to_datetime(published).timestamp()
+                except (ValueError, TypeError, OverflowError, OSError):
+                    published_at = time.time()
+                articles.append((jobs[job], title, link, source, published, published_at))
+    return articles, errors
+
+
 def competition_data(name, start, end):
     rows, errors = [], []
     path = SPORTS[name]
@@ -245,16 +282,13 @@ def sports_data(competitions, start):
     end = start + timedelta(days=7)
     start -= timedelta(days=7)
     rows, errors = [], []
-    feeds = dict(SPORT_NEWS[SPORTS[name].split("/")[0]] for name in competitions)
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         requests = [pool.submit(recent_competition_data, name, start, end) for name in competitions]
-        news_request = pool.submit(headlines, feeds)
         for request in concurrent.futures.as_completed(requests):
             matches, failures = request.result()
             rows.extend(matches)
             errors.extend(failures)
-        articles, feed_errors = news_request.result()
-    return sorted(set(rows)), articles, errors + feed_errors
+    return sorted(set(rows)), [], errors
 
 
 RESULT_DAYS = 90
@@ -427,6 +461,8 @@ class Sayona(QWidget):
         self.assistant_pending = None
         self.chat_history = []
         self.sports_pending = None
+        self.sports_news_pending = None
+        self.sports_news_last = 0
         self.history_pending = {}
         self.history_pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
         self.history_deadline = 0
@@ -699,9 +735,16 @@ class Sayona(QWidget):
         news_layout = QVBoxLayout(news_panel)
         news_layout.setContentsMargins(0, 0, 0, 0)
         news_layout.addWidget(QLabel("Sports headlines"))
+        self.sports_news_filter = QComboBox()
+        self.sports_news_filter.addItems(["All sports", *SPORT_NEWS_GROUPS])
+        self.sports_news_filter.setCurrentText(self.preference("sports_news_category", "All sports"))
+        news_layout.addWidget(self.sports_news_filter)
+        self.sports_news_status = QLabel()
+        news_layout.addWidget(self.sports_news_status)
         self.sports_news = ScrollList()
         self.sports_news.setWordWrap(True)
         news_layout.addWidget(self.sports_news)
+        self.sports_news_filter.currentTextChanged.connect(self.change_sports_news)
         content_split.addWidget(news_panel)
         content_split.setSizes([380, 150])
         for splitter, preference in (
@@ -816,6 +859,8 @@ class Sayona(QWidget):
         self.save_completed_games(bundled_football_results())
         self.bundled_fixtures = bundled_sports_fixtures()
         self.show_sports(*self.sports_cache)
+        self.render_sports_news()
+        self.refresh_sports_news()
         self.render_news()
         self.render_tasks()
         self.home_pc.setText("Checking Windows activity…")
@@ -1102,13 +1147,62 @@ class Sayona(QWidget):
         self.sports_last = time.time()
         if not competitions:
             self.matches.clear()
-            self.sports_news.clear()
             self.home_sports.setText("Choose competitions in Sports preferences.")
             self.sports_cache = ([], [], [])
             self.sports_status.setText("Choose a competition, then save your preferences.")
             return
         self.sports_status.setText("Checking scores and fixtures…")
         self.sports_pending = self.pool.submit(sports_data, competitions, datetime.now().date())
+
+    def refresh_sports_news(self):
+        now = time.monotonic()
+        if self.sports_news_pending is None and (not self.sports_news_last or now - self.sports_news_last >= 300):
+            self.sports_news_last = now
+            self.sports_news_pending = self.pool.submit(sports_headlines)
+
+    def change_sports_news(self, category):
+        with self.db:
+            self.set_preference("sports_news_category", category)
+        self.render_sports_news()
+
+    def render_sports_news(self):
+        category = self.sports_news_filter.currentText()
+        self.sports_news.clear()
+        seen = set()
+        for group, title, link, source, published in self.db.execute("""
+            SELECT category,title,link,source,published FROM sports_articles
+            WHERE ? = 'All sports' OR category = ?
+            ORDER BY published_at DESC LIMIT 250
+        """, (category, category)):
+            key = title.casefold().strip()
+            if key in seen:
+                continue
+            seen.add(key)
+            item = QListWidgetItem(f"{title}\n{group} · {source} · {published}")
+            item.setData(Qt.ItemDataRole.UserRole, link)
+            self.sports_news.addItem(item)
+        if not seen:
+            self.sports_news.addItem("No saved headlines for this category yet.")
+
+    def poll_sports_news(self):
+        job = self.sports_news_pending
+        if job is None or not job.done():
+            return
+        self.sports_news_pending = None
+        try:
+            articles, errors = job.result()
+        except (OSError, ValueError, TypeError) as error:
+            articles, errors = [], [str(error)]
+        with self.db:
+            self.db.executemany("""
+                INSERT OR REPLACE INTO sports_articles
+                (category,title,link,source,published,published_at) VALUES (?,?,?,?,?,?)
+            """, articles)
+            self.db.execute("DELETE FROM sports_articles WHERE published_at < ?", (time.time() - 14 * 86400,))
+        self.sports_news_status.setText("Some news feeds unavailable · showing saved headlines"
+                                        if errors else "Sports headlines updated")
+        self.sports_news_status.setToolTip("\n".join(errors))
+        self.render_sports_news()
 
     def save_sports_panel_size(self, key, splitter):
         with self.db:
@@ -1160,7 +1254,6 @@ class Sayona(QWidget):
 
     def show_sports(self, matches, articles, errors):
         self.matches.clear()
-        self.sports_news.clear()
         terms = [term.strip().casefold() for term in self.preference("sports_teams").split(",") if term.strip()]
         self.sports_cache = (matches, articles, errors)
         mode = self.sports_view.currentText()
@@ -1221,10 +1314,6 @@ class Sayona(QWidget):
                 self.matches.addItem(message)
             else:
                 self.matches.addItem(f"No matching {mode.lower()} events returned.")
-        for title, link, source, published in articles:
-            item = QListWidgetItem(f"{title}\n{source} · {published}")
-            item.setData(Qt.ItemDataRole.UserRole, link)
-            self.sports_news.addItem(item)
         status = f"Checked {datetime.now():%I:%M %p} · Windows local time"
         if errors:
             status += " · Some sports sources unavailable"
@@ -1353,6 +1442,8 @@ class Sayona(QWidget):
             if self.sports_last:
                 self.show_sports(*result)
         self.poll_sports_history()
+        self.poll_sports_news()
+        self.refresh_sports_news()
         sports_visible = self.isVisible() and self.tabs.currentWidget() in (self.sports_tab, self.tabs.widget(0))
         self.refresh_sports(interval=60 if sports_visible else 300)
         if self.isVisible() and self.tabs.currentWidget() is self.sports_tab:
@@ -1386,6 +1477,11 @@ def main():
             );
             CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS alerted_headlines (headline TEXT PRIMARY KEY, alerted REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS sports_articles (
+                category TEXT NOT NULL, title TEXT NOT NULL, link TEXT NOT NULL,
+                source TEXT NOT NULL, published TEXT NOT NULL, published_at REAL NOT NULL,
+                PRIMARY KEY(category, link)
+            );
             CREATE TABLE IF NOT EXISTS upcoming_games (
                 kickoff REAL NOT NULL, competition TEXT NOT NULL,
                 title TEXT NOT NULL, link TEXT NOT NULL,
