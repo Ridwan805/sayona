@@ -85,7 +85,27 @@ Steam, File Explorer, Notepad and Calculator. It checks standard installation
 paths and can use the Spotify protocol for the Microsoft Store edition. Menu
 entries list supported apps, including those that may not be installed.
 Launching works without Ollama or an internet connection. A launch response
-means Windows accepted the request. Playback and song selection are separate.
+means Windows accepted the request. For music, use the commands below.
+
+## Play music on Spotify
+
+Sign in to Spotify Desktop on Windows. Sayona uses spotify_cli.exe from
+the same installation folder as Spotify.exe. No separate API key is needed.
+Type in Assistant or the floating chat. For voice, dictate and press Enter.
+To skip Enter for Spotify commands, enable **Auto-play voice commands** in
+Assistant and tap the mic with an empty message field. Sayona listens once.
+Other dictated messages still wait for review.
+
+- “Play I Want It That Way by Backstreet Boys” searches for a matching track.
+- “Open Spotify and play Yellow by Coldplay” works as a single request.
+- “Play a song” resumes the current Spotify queue.
+- “Pause music”, “Resume music”, “Next song” and “Previous song” control Spotify.
+
+Sayona asks Spotify to open if needed. Playback follows Spotify's selected
+device. Choose this PC in Spotify if sound goes to another device. Catalog
+search and streaming require internet access. Playback depends on the account
+and Spotify Desktop being available. Sayona checks the current track before
+reporting that a requested song is playing.
 
 ## Local Ollama assistant
 

@@ -137,6 +137,51 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(w.chat_history, [])
         ollama.assert_not_called()
 
+    @patch("sayona.ollama_reply")
+    @patch("app_launcher.launch")
+    @patch("spotify_player.execute", return_value="Spotify test reply")
+    def test_music_in_assistant_and_quick_chat(self, execute, launch, ollama):
+        w = self.window
+        w.navigation.setCurrentRow(5)
+        w.command.setText("Open Spotify and play I Want It That Way by Backstreet Boys")
+        w.command.returnPressed.emit()
+        w.assistant_pending[1].result(timeout=3)
+        w.finish_assistant_reply()
+        execute.assert_called_once_with(app.spotify_player.Request("search", "I Want It That Way", "Backstreet Boys"))
+        w.floating.edit.setText("Play a song")
+        w.floating.send()
+        w.assistant_pending[1].result(timeout=3)
+        w.finish_assistant_reply()
+        self.assertEqual(w.floating.reply, "Spotify test reply")
+        self.assertEqual(w.chat_history, [])
+        launch.assert_not_called()
+        ollama.assert_not_called()
+
+    @patch("desktop.dictate", side_effect=["Play Yellow by Coldplay", "Play Yellow by Coldplay", "Open Chrome"])
+    @patch("spotify_player.execute", return_value="Spotify test reply")
+    def test_voice_playback_is_opt_in_and_music_only(self, execute, dictate):
+        w = self.window
+        w.navigation.setCurrentRow(5)
+        self.qt.processEvents()
+
+        def listen():
+            w.listen()
+            w.voice_job.result(timeout=3)
+            w.poll_desktop()
+
+        listen()
+        execute.assert_not_called()
+        self.assertEqual(w.command.text(), "Play Yellow by Coldplay")
+        w.command.clear()
+        w.voice_music.click()
+        listen()
+        w.assistant_pending[1].result(timeout=3)
+        w.finish_assistant_reply()
+        execute.assert_called_once_with(app.spotify_player.Request("search", "Yellow", "Coldplay"))
+        listen()
+        self.assertIsNone(w.assistant_pending)
+        self.assertEqual(w.command.text(), "Open Chrome")
+
     def test_quick_chat_uses_local_clock(self):
         w = self.window
         w.floating.edit.setText("what time is it")
