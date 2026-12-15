@@ -59,3 +59,6 @@ QListWidget#navigation {font-size:15px}
 QPushButton#quiet:checked {color:#b5aeff;background:#28294c}
 QListWidget#chat {background:transparent;border:0}
 QLabel#title {padding-top:6px}
+QPushButton#micMute {color:#b8f8ff;background:#0e293c;border:1px solid #28728e}
+QPushButton#micMute:hover {background:#14435c}
+QPushButton#micMute:checked {color:#fff1f3;background:#752541;border-color:#fb7185}

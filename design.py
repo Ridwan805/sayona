@@ -1,6 +1,7 @@
 """Shared visual components for the desktop shell and sports page."""
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from functools import lru_cache
 import math
 import re
@@ -14,8 +15,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QStyledItemDelegate, QStyle,
-    QVBoxLayout, QWidget, QListWidgetItem,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QSizePolicy, QStyledItemDelegate, QStyle, QVBoxLayout, QWidget, QListWidgetItem,
 )
 
 from team_badges import ROLE
@@ -477,3 +478,440 @@ class ChatDelegate(QStyledItemDelegate):
         p.setPen(QColor("#b3f0e3" if weather else "#f1f5f9"))
         p.drawText(QRect(left, 16, width-(left-x)-15, height-19), int(flags), text)
         p.restore()
+
+
+DEFAULT_GREETING = "Good {time_of_day}, {name}. How can I help you today?"
+DEFAULT_USER_NAME = "sir"
+
+
+def format_greeting(template, name, now=None):
+    hour = (now or datetime.now()).hour
+    tod = "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"
+    cleaned = (template or DEFAULT_GREETING).strip() or DEFAULT_GREETING
+    user = (name or DEFAULT_USER_NAME).strip() or DEFAULT_USER_NAME
+    try:
+        return cleaned.format(name=user, time_of_day=tod)
+    except (KeyError, ValueError, IndexError):
+        return cleaned
+
+
+class VoiceMeter(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(94, 19)
+        self.level = 0
+        self.setToolTip("Microphone input level")
+
+    def set_level(self, level):
+        bars = int(min(15, math.log1p(level / 40) * 3.4))
+        if self.level != bars:
+            self.level = bars
+            self.update()
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            for i in range(15):
+                height = 4 + i
+                painter.fillRect(i * 6, 19 - height, 4, height,
+                                 QColor("#26e5eb" if i < self.level else "#2c4057"))
+
+
+class HudPanel(QWidget):
+    """Fine grid, edge markers and traces behind the five live instruments."""
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        glow = QRadialGradient(w / 2, h / 2, w * .56)
+        glow.setColorAt(0, QColor("#0d3550"))
+        glow.setColorAt(.5, QColor("#092035"))
+        glow.setColorAt(1, QColor("#061423"))
+        frame = QPainterPath()
+        frame.addRoundedRect(QRectF(1, 1, w - 2, h - 2), 15, 15)
+        p.fillPath(frame, glow)
+        p.setPen(QPen(QColor("#18506a"), 1))
+        p.drawPath(frame)
+        p.setClipPath(frame)
+        p.setPen(QColor(87, 196, 240, 13))
+        for x in range(w // 2 % 22, w, 22):
+            p.drawLine(x, 0, x, h)
+        for y in range(h // 2 % 22, h, 22):
+            p.drawLine(0, y, w, y)
+        for x, y in ((0, 0), (0, h), (w, 0), (w, h)):
+            p.save()
+            p.translate(x, y)
+            p.scale(-1 if x else 1, -1 if y else 1)
+            p.setPen(QPen(QColor(70, 181, 221, 110), 1.2))
+            p.drawLine(11, 30, 11, 18)
+            p.drawLine(11, 18, 18, 11)
+            p.drawLine(18, 11, 58, 11)
+            p.setPen(QPen(QColor(70, 181, 221, 60), 1))
+            edge = w // 2 - 100
+            p.drawLine(94, 20, edge, 20)
+            p.drawLine(edge, 20, edge + 11, 31)
+            for i in range(4):
+                p.drawLine(66 + i*5, 14, 70 + i*5, 9)
+            p.restore()
+
+
+class TelemetryRing(QWidget):
+    """Compact glowing circular HUD gauge for Date, CPU, Memory, or Local Time."""
+
+    def __init__(self, title, primary="--", secondary="", progress=0.65, accent="#00e5ff", size=104):
+        super().__init__()
+        self.title = title
+        self.primary = primary
+        self.secondary = secondary
+        self.progress = max(0.0, min(1.0, progress))
+        self.accent = QColor(accent)
+        self.setFixedSize(size, size)
+
+    def update_values(self, primary, secondary="", progress=None):
+        self.primary = primary
+        self.secondary = secondary
+        if progress is not None:
+            self.progress = max(0.0, min(1.0, progress))
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        cx, cy = self.width() / 2, self.height() / 2
+        radius = min(cx, cy) - 10
+        rect = QRectF(cx - radius, cy - radius, radius * 2, radius * 2)
+
+        p.setPen(QPen(QColor(0, 229, 255, 50), 1.0))
+        for deg in range(0, 360, 15):
+            rad = math.radians(deg)
+            r1, r2 = radius + 3, radius + (6 if deg % 45 == 0 else 4.5)
+            p.drawLine(cx + math.cos(rad) * r1, cy + math.sin(rad) * r1,
+                       cx + math.cos(rad) * r2, cy + math.sin(rad) * r2)
+
+        p.setPen(QPen(QColor(15, 58, 86, 160), 4))
+        p.drawEllipse(rect)
+
+        glow = QColor(self.accent)
+        glow.setAlpha(60)
+        p.setPen(QPen(glow, 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(rect, 90 * 16, -int(self.progress * 360 * 16))
+        p.setPen(QPen(self.accent, 3.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(rect, 90 * 16, -int(self.progress * 360 * 16))
+
+        p.setPen(QColor("#7dd3fc"))
+        p.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+        p.drawText(QRectF(0, cy - 26, self.width(), 14), Qt.AlignmentFlag.AlignCenter, self.title.upper())
+
+        p.setPen(QColor("#f0f9ff"))
+        p.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
+        p.drawText(QRectF(0, cy - 12, self.width(), 22), Qt.AlignmentFlag.AlignCenter, self.primary)
+
+        if self.secondary:
+            p.setPen(QColor("#94a3b8"))
+            p.setFont(QFont("Segoe UI", 7))
+            p.drawText(QRectF(4, cy + 12, self.width() - 8, 14), Qt.AlignmentFlag.AlignCenter, self.secondary)
+
+
+class ReactorCore(QWidget):
+    """Interactive animated concentric HUD core showing Sayona voice state."""
+
+    def __init__(self, on_click, label="S A Y O N A", size=280):
+        super().__init__()
+        self.on_click = on_click
+        self.label = label
+        self.state = "STANDBY"
+        self.phase = 0.0
+        self.level = 0.0
+        self.setMinimumSize(220, 220)
+        self.setMaximumSize(380, 380)
+        self.resize(size, size)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Say the wake phrase or tap to start a conversation")
+        self._anim = QTimer(self)
+        self._anim.timeout.connect(self._advance)
+        self.motion = True
+
+    def set_level(self, level):
+        norm = max(0.0, min(1.0, float(level) / 1400.0)) if level > 0 else 0.0
+        self.level = self.level * 0.55 + norm * 0.45
+
+    def animate(self, enabled):
+        self.motion = enabled
+        if enabled and self.isVisible():
+            if not self._anim.isActive():
+                self._anim.start(40)
+        else:
+            self._anim.stop()
+
+    def showEvent(self, event):
+        self.animate(self.motion)
+
+    def hideEvent(self, event):
+        self._anim.stop()
+
+    def set_state(self, state):
+        if self.state != state:
+            self.state = state
+            self.update()
+
+    def set_label(self, name):
+        spaced = " ".join((name or "Sayona").strip().upper())
+        if self.label != spaced:
+            self.label = spaced
+            self.update()
+
+    def _advance(self):
+        win = self.window()
+        if win and win.isMinimized():
+            return
+        speed = {
+            "IDLE": 0.7, "STANDBY": 0.85, "READY": 1.6, "LISTENING": 3.2,
+            "THINKING": 4.8, "SPEAKING": 2.6, "MUTED": 0.25, "ERROR": 1.8, "OFFLINE": 0.5,
+        }.get(self.state, 1.0)
+        self.phase = (self.phase + speed) % 360.0
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.on_click()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        cx, cy = self.width() / 2, self.height() / 2
+        base_r = min(cx, cy) - 14
+
+        palette = {
+            "IDLE": ("#00e5ff", "#0284c7"),
+            "STANDBY": ("#00e5ff", "#0284c7"),
+            "READY": ("#22d3ee", "#34d399"),
+            "LISTENING": ("#22d3ee", "#34d399"),
+            "THINKING": ("#38bdf8", "#818cf8"),
+            "SPEAKING": ("#67e8f9", "#0ea5e9"),
+            "MUTED": ("#ef4444", "#7f1d1d"),
+            "ERROR": ("#f59e0b", "#b45309"),
+            "OFFLINE": ("#f59e0b", "#b45309"),
+        }
+        c1_hex, c2_hex = palette.get(self.state, palette["STANDBY"])
+        c1, c2 = QColor(c1_hex), QColor(c2_hex)
+
+        speak_pulse = 0.08 * abs(math.sin(math.radians(self.phase * 5))) if self.state == "SPEAKING" else 0.0
+        audio_boost = self.level * 0.12 if self.state in ("LISTENING", "READY") else 0.0
+        pulse = 1.0 + 0.04 * math.sin(math.radians(self.phase * 4)) + speak_pulse + audio_boost
+        glow = QRadialGradient(cx, cy, base_r * 1.18 * pulse)
+        glow_center = QColor(c1)
+        glow_center.setAlpha(45 if self.state == "MUTED" else (82 if self.state in ("LISTENING", "SPEAKING", "THINKING") else 46))
+        glow.setColorAt(0.0, glow_center)
+        glow.setColorAt(0.7, QColor(c1.red(), c1.green(), c1.blue(), 18))
+        glow.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.setBrush(glow)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QRectF(cx - base_r * 1.18, cy - base_r * 1.18, base_r * 2.36, base_r * 2.36))
+
+        p.save()
+        p.translate(cx, cy)
+        for tick in range(72):
+            major = tick % 6 == 0
+            p.setPen(QPen(QColor(c1.red(), c1.green(), c1.blue(), 165 if major else 60), 1.2))
+            p.drawLine(QPointF(0, base_r + 2), QPointF(0, base_r + (9 if major else 5)))
+            p.rotate(5)
+        p.restore()
+
+        if self.state in ("LISTENING", "READY", "SPEAKING"):
+            wave_amp = (0.04 + self.level * 0.14) if self.state in ("LISTENING", "READY") else (0.04 + 0.06 * abs(math.sin(math.radians(self.phase * 6))))
+            p.setPen(QPen(QColor(c2.red(), c2.green(), c2.blue(), 180), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            for idx in range(36):
+                ang = math.radians(idx * 10 + self.phase * 1.5)
+                mod = abs(math.sin(ang * 3 + math.radians(self.phase * 4)))
+                r_in = base_r * 0.50
+                r_out = r_in + base_r * wave_amp * (0.35 + mod)
+                p.drawLine(QPointF(cx + math.cos(ang) * r_in, cy + math.sin(ang) * r_in),
+                           QPointF(cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out))
+
+        for idx, (r_scale, width, span, offset_mult, col) in enumerate((
+            (1.00, 1.6, 72, 1.0, QColor(c1.red(), c1.green(), c1.blue(), 130)),
+            (0.90, 4.2, 110, -1.35, c1),
+            (0.77, 2.8, 85, 1.85, c2),
+            (0.64, 4.4, 140, -2.25, c1),
+        )):
+            r = base_r * r_scale
+            rect = QRectF(cx - r, cy - r, r * 2, r * 2)
+            p.setPen(QPen(col, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            start_angle = (self.phase * offset_mult + idx * 45) % 360
+            p.drawArc(rect, int(start_angle * 16), int(span * 16))
+            p.drawArc(rect, int((start_angle + 180) * 16), int(span * 16))
+
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(c1.red(), c1.green(), c1.blue(), 190))
+        for pt in range(4):
+            ang = math.radians(self.phase * (1.2 if pt % 2 == 0 else -1.5) + pt * 90)
+            pr = base_r * (0.95 if pt % 2 == 0 else 0.70)
+            p.drawEllipse(QPointF(cx + math.cos(ang) * pr, cy + math.sin(ang) * pr), 2.3, 2.3)
+
+        inner_r = base_r * 0.46
+        p.setPen(QPen(QColor(c1.red(), c1.green(), c1.blue(), 165), 1.4))
+        p.setBrush(QColor(4, 14, 28, 225))
+        p.drawEllipse(QRectF(cx - inner_r, cy - inner_r, inner_r * 2, inner_r * 2))
+
+        p.setPen(QColor("#f8fafc"))
+        p.setFont(QFont("Segoe UI", max(10, int(base_r * 0.11)), QFont.Weight.Bold))
+        text = self.label
+        if p.fontMetrics().horizontalAdvance(text) > base_r:
+            text = text.replace(" ", "")
+        text = p.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, int(base_r))
+        p.drawText(QRectF(0, cy - 20, self.width(), 22), Qt.AlignmentFlag.AlignCenter, text)
+
+        p.setPen(c1)
+        p.setFont(QFont("Segoe UI", max(8, int(base_r * 0.085)), QFont.Weight.Bold))
+        p.drawText(QRectF(0, cy + 5, self.width(), 18), Qt.AlignmentFlag.AlignCenter, self.state)
+
+
+class AudioWaveform(QWidget):
+    """Lightweight animated microphone waveform for the bottom HUD bar."""
+
+    def __init__(self, bars=24):
+        super().__init__()
+        self.bars = bars
+        self.level = 0.0
+        self.active = False
+        self.muted = False
+        self.phase = 0.0
+        self.setFixedSize(128, 28)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(60)
+
+    def set_audio(self, level, active=True, muted=False):
+        self.active = active
+        self.muted = muted
+        norm = max(0.0, min(1.0, float(level) / 1200.0)) if level > 0 else 0.0
+        self.level = self.level * 0.5 + norm * 0.5
+        self.update()
+
+    def _tick(self):
+        win = self.window()
+        if win and win.isMinimized():
+            return
+        self.phase = (self.phase + 0.35) % (math.pi * 2)
+        if self.active or self.level > 0.02:
+            self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor("#ef4444" if self.muted else ("#34d399" if self.active else "#38bdf8"))
+        if not self.active and not self.muted:
+            color.setAlpha(110)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        step = self.width() / self.bars
+        mid = self.height() / 2
+        for i in range(self.bars):
+            wave = abs(math.sin(self.phase + i * 0.55))
+            amp = (0.14 if self.muted else (0.18 + self.level * 0.78 * wave)) if self.active else 0.14
+            h = max(3.0, self.height() * amp)
+            p.drawRoundedRect(QRectF(i * step + 1, mid - h / 2, max(2.0, step - 2), h), 1.5, 1.5)
+
+
+class HudCard(QWidget):
+    """Translucent holographic HUD panel with glowing cyan border and clickable header."""
+
+    def __init__(self, title, on_expand=None):
+        super().__init__()
+        self.setObjectName("hudCard")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("""
+            QWidget#hudCard {
+                background: rgba(5, 18, 36, 195);
+                border: 1px solid rgba(0, 229, 255, 70);
+                border-radius: 12px;
+            }
+            QLabel#hudCardTitle {
+                color: #38bdf8; font-size: 11px; font-weight: 700; letter-spacing: 1.4px;
+            }
+            QPushButton#hudExpand {
+                background: rgba(14, 48, 78, 170); color: #7dd3fc;
+                border: 1px solid rgba(0, 229, 255, 80); border-radius: 6px;
+                padding: 2px 8px; font-size: 10px;
+            }
+            QPushButton#hudExpand:hover { background: rgba(20, 74, 118, 220); color: #ffffff; }
+        """)
+        self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(12, 10, 12, 10)
+        self.box.setSpacing(6)
+        head = QHBoxLayout()
+        lbl = QLabel(title.upper())
+        lbl.setObjectName("hudCardTitle")
+        head.addWidget(lbl, 1)
+        if on_expand is not None:
+            btn = QPushButton("Expand")
+            btn.setObjectName("hudExpand")
+            btn.clicked.connect(on_expand)
+            head.addWidget(btn)
+        self.box.addLayout(head)
+
+
+class GreetingDialog(QDialog):
+    """Customize assistant name, wake word, startup greeting, and listening mode."""
+
+    def __init__(self, parent, assistant_name, wake_word, current_greeting, current_name,
+                 auto_greet, always_listen, hands_free, speak_fn):
+        super().__init__(parent)
+        self.setWindowTitle("Voice, Wake Word & Greeting")
+        self.setMinimumWidth(570)
+        self.speak_fn = speak_fn
+        self.setStyleSheet("""
+            QDialog { background: #0a1628; color: #e2f1ff; font-family: "Segoe UI"; font-size: 13px; }
+            QLineEdit { background: #10213a; color: #f0f9ff; border: 1px solid #2b4c7e; border-radius: 6px; padding: 7px; }
+            QCheckBox { color: #cbd5e1; spacing: 8px; }
+            QPushButton { background: #173a61; color: #e0f2fe; border: 1px solid #38bdf8; border-radius: 6px; padding: 7px 14px; }
+            QPushButton:hover { background: #1e4d80; }
+        """)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.assistant_input = QLineEdit(assistant_name)
+        self.assistant_input.setMaxLength(14)
+        self.assistant_input.setPlaceholderText("Sayona")
+        self.wake_input = QLineEdit(wake_word)
+        self.wake_input.setMaxLength(40)
+        self.wake_input.setPlaceholderText("sayona (or hey jarvis)")
+        self.name_input = QLineEdit(current_name)
+        self.name_input.setPlaceholderText("e.g. sir, Ridwan")
+        self.greeting_input = QLineEdit(current_greeting)
+        self.greeting_input.setPlaceholderText(DEFAULT_GREETING)
+        self.greeting_input.setCursorPosition(0)
+        form.addRow("Assistant name:", self.assistant_input)
+        form.addRow("Wake phrase:", self.wake_input)
+        form.addRow("Your name / title:", self.name_input)
+        form.addRow("Startup greeting:", self.greeting_input)
+        layout.addLayout(form)
+
+        hint = QLabel("Say your wake phrase before a request. Follow up within 25 seconds. Audio stays on this PC. Use {time_of_day} and {name} in your greeting.")
+        hint.setStyleSheet("color: #7dd3fc; font-size: 11px;")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        self.always_listen_box = QCheckBox("Also listen for the wake phrase while minimized or in the tray")
+        self.always_listen_box.setChecked(always_listen)
+
+        self.auto_greet_box = QCheckBox("Speak greeting automatically when app opens")
+        self.auto_greet_box.setChecked(auto_greet)
+        layout.addWidget(self.auto_greet_box)
+
+        self.hands_free_box = QCheckBox("Hands-free voice while Sayona is open")
+        self.hands_free_box.setChecked(hands_free)
+        layout.addWidget(self.hands_free_box)
+        layout.addWidget(self.always_listen_box)
+        self.always_listen_box.setEnabled(hands_free)
+        self.hands_free_box.toggled.connect(self.always_listen_box.setEnabled)
+
+        btn_row = QHBoxLayout()
+        test_btn = QPushButton("Test greeting")
+        test_btn.clicked.connect(lambda: self.speak_fn(format_greeting(self.greeting_input.text(), self.name_input.text())))
+        btn_row.addWidget(test_btn)
+        btn_row.addStretch()
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        btn_row.addWidget(buttons)
+        layout.addLayout(btn_row)

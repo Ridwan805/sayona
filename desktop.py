@@ -1,16 +1,10 @@
 """On-demand Windows integrations and compact desktop controls."""
-import array
 from collections import deque
 import ctypes as ct
-import math
 import os
-from pathlib import Path
 import shutil
 import subprocess
-import sys
-import tempfile
 import time
-import wave
 
 from PySide6.QtCore import Qt, QPointF, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
@@ -18,11 +12,7 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QPlainTextEdit, QVBoxLa
 
 import design as ui
 
-try:
-    import sounddevice as sd
-    import speech_recognition as sr
-except ImportError:
-    sd = sr = None
+from voice import dictate, VoiceError
 
 
 def windows_command(script, timeout):
@@ -33,96 +23,6 @@ def windows_command(script, timeout):
         timeout=timeout, capture_output=True, encoding="utf-8-sig", errors="replace",
         creationflags=subprocess.CREATE_NO_WINDOW, check=True)
     return result.stdout.strip()
-
-
-def _pcm_rms(pcm_bytes):
-    samples = array.array("h")
-    usable = len(pcm_bytes) - (len(pcm_bytes) % 2)
-    if usable <= 0:
-        return 0.0
-    samples.frombytes(pcm_bytes[:usable])
-    if sys.byteorder != "little":
-        samples.byteswap()
-    return math.sqrt(sum(sample * sample for sample in samples) / len(samples))
-
-
-def _windows_dictate_file(wav_path):
-    escaped = wav_path.replace("'", "''")
-    return windows_command(f"""
-        Add-Type -AssemblyName System.Speech
-        $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
-        try {{
-            $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
-            $engine.SetInputToWaveFile('{escaped}')
-            $result = $engine.Recognize()
-            if ($result) {{ $result.Text }}
-        }} finally {{ $engine.Dispose() }}
-    """, 18)
-
-
-def dictate():
-    if sd is None or sr is None:
-        return windows_command("""
-            Add-Type -AssemblyName System.Speech
-            $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
-            try {
-                $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
-                $engine.SetInputToDefaultAudioDevice()
-                $result = $engine.Recognize([TimeSpan]::FromSeconds(7))
-                if ($result) { $result.Text }
-            } finally { $engine.Dispose() }
-        """, 18)
-
-    sample_rate = 16000
-    chunk_frames = 1600  # 100 ms
-    chunks = []
-    ambient = 0.0
-    speech_detected = False
-    started = time.monotonic()
-    last_speech = started
-    try:
-        with sd.RawInputStream(samplerate=sample_rate, channels=1, dtype="int16", blocksize=chunk_frames) as stream:
-            for idx in range(120):  # up to 12 seconds
-                data, _ = stream.read(chunk_frames)
-                raw = bytes(data)
-                chunks.append(raw)
-                rms = _pcm_rms(raw)
-                if idx < 3 and not speech_detected:
-                    ambient = ((ambient * idx) + rms) / (idx + 1)
-                threshold = max(250.0, ambient * 2.2)
-                now = time.monotonic()
-                if rms >= threshold:
-                    speech_detected = True
-                    last_speech = now
-                if speech_detected and now - last_speech >= 1.2:
-                    break
-                if not speech_detected and now - started >= 6.0:
-                    break
-    except Exception as error:
-        raise OSError(str(error)) from error
-
-    if not speech_detected:
-        return ""
-    pcm = b"".join(chunks)
-    recognizer = sr.Recognizer()
-    try:
-        return recognizer.recognize_google(sr.AudioData(pcm, sample_rate, 2)).strip()
-    except sr.UnknownValueError:
-        return ""
-    except sr.RequestError:
-        temp_path = None
-        try:
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-                temp_path = tmp.name
-            with wave.open(temp_path, "wb") as wav:
-                wav.setnchannels(1)
-                wav.setsampwidth(2)
-                wav.setframerate(sample_rate)
-                wav.writeframes(pcm)
-            return _windows_dictate_file(temp_path)
-        finally:
-            if temp_path:
-                Path(temp_path).unlink(missing_ok=True)
 
 
 def gpu_usage():
@@ -138,10 +38,62 @@ def gpu_usage():
 
 
 def system_times():
+    if os.name != "nt":
+        return None
     values = [ct.c_ulonglong() for _ in range(3)]
     if ct.windll.kernel32.GetSystemTimes(*(ct.byref(v) for v in values)):
         idle, kernel, user = (v.value for v in values)
         return idle, kernel + user
+
+
+def system_uptime():
+    if os.name != "nt":
+        return "--"
+    ms = ct.windll.kernel32.GetTickCount64()
+    total_mins = int(ms // 60000)
+    days, rem = divmod(total_mins, 1440)
+    hours, mins = divmod(rem, 60)
+    if days:
+        return f"{days}d {hours}h {mins}m"
+    return f"{hours}h {mins}m"
+
+
+def network_bytes():
+    """Return total (received_bytes, sent_bytes) across active interfaces on Windows."""
+    if os.name != "nt":
+        return None
+    try:
+        out = subprocess.run(
+            ["netstat", "-e"], capture_output=True, text=True, errors="replace",
+            timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
+        ).stdout
+        for line in out.splitlines():
+            if line.strip().lower().startswith("bytes"):
+                parts = line.split()
+                if len(parts) >= 3:
+                    return int(parts[1]), int(parts[2])
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return None
+
+
+def service_status():
+    """Check real internet and local Ollama availability off the UI thread."""
+    import socket
+    from urllib.request import ProxyHandler, build_opener
+    internet = False
+    try:
+        with socket.create_connection(("1.1.1.1", 53), timeout=1.5):
+            internet = True
+    except OSError:
+        pass
+    ollama = False
+    try:
+        with build_opener(ProxyHandler({})).open("http://127.0.0.1:11434/api/tags", timeout=1.5) as resp:
+            ollama = resp.status == 200
+    except OSError:
+        pass
+    return internet, ollama
 
 
 def memory_usage():

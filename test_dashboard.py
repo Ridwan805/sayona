@@ -1,4 +1,5 @@
 """Offline interaction tests for the native Sayona dashboard."""
+from concurrent.futures import Future
 from contextlib import ExitStack
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -37,6 +38,8 @@ class DashboardTest(unittest.TestCase):
         self.window = w = app.Sayona(self.db)
         self.addCleanup(self.shutdown)
         w.timer.stop()
+        w.greeting_timer.stop()
+        w.voice_timer.stop()
         w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
         w.floating.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
         w.floating.chat.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -54,6 +57,7 @@ class DashboardTest(unittest.TestCase):
         w.hide()
         self.qt.processEvents()  # Drain deferred UI callbacks while the test database is open.
         w.floating.hide()
+        w.shutdown_voice()
         w.badges.close()
         w.photos.close()
         for pool in (w.pool, w.board_pool, w.history_pool):
@@ -61,6 +65,89 @@ class DashboardTest(unittest.TestCase):
         w.deleteLater()
         w.floating.deleteLater()
         w.floating.chat.deleteLater()
+
+    def test_greetings_pause_input_and_respect_voice_setting(self):
+        w = self.window
+        with patch.object(w, "speak_text") as say, patch.object(w.voice_pool, "submit") as submit:
+            w.timer.start(60000)
+            w.schedule_greeting()
+            w.poll_voice()
+            submit.assert_not_called()
+            w.greeting_timer.stop()
+            w.startup_greet()
+            say.assert_called_once()
+            self.assertIn("Ridwan", say.call_args.args[0])
+            self.assertIn(say.call_args.args[0], w.conversation.item(0).text())
+            w.set_preference("sayona_auto_greet", "0")
+            w.hide()
+            w.open_assistant()
+            self.assertTrue(w.greeting_timer.isActive())
+            w.greeting_timer.stop()
+            w.startup_greet()
+            self.assertEqual(w.conversation.count(), 2)
+            say.assert_called_once()
+            w.timer.stop()
+
+    def test_hands_free_starts_without_click_and_is_opt_in_when_hidden(self):
+        w = self.window
+        w._greeting_pending = False
+        w.timer.start(60000)
+        with patch.object(w.voice_pool, "submit", return_value=Future()) as submit:
+            w.poll_voice()
+            w.poll_voice()
+            submit.assert_called_once()
+            self.assertIs(submit.call_args.args[0], app.desktop.dictate)
+            w.capture_level(250)
+            w.update_voice_hud()
+            self.assertEqual(w.hud_core.state, "READY")
+            w.hide()
+            self.assertTrue(w.wake_stop.is_set())
+            self.assertFalse(w._always_listen_active())
+            w.set_preference("sayona_always_listen", "1")
+            self.assertTrue(w._always_listen_active())
+            w.tray_mute.trigger()
+            self.assertFalse(w._always_listen_active())
+            w.timer.stop()
+
+    def test_muting_persists_and_discards_inflight_results_even_after_unmute(self):
+        w = self.window
+        w._greeting_pending = False
+        self.assertTrue(w.mute_button.isVisible())
+        w.wake_job = Future()
+        w.voice_job = Future()
+        w.mute_button.click()
+        self.assertEqual(w.preference("sayona_mic_muted"), "1")
+        self.assertTrue(w.tray_mute.isChecked())
+        self.assertEqual(w.hud_core.state, "MUTED")
+        self.assertTrue(w.wake_stop.is_set())
+        self.assertTrue(w.manual_stop.is_set())
+        with patch.object(w, "answer_command") as ask:
+            w.receive_voice("Hey Sayona, open Chrome")
+            w.tray_mute.trigger()
+            self.assertEqual(w.preference("sayona_mic_muted"), "0")
+            w.wake_job.set_result("Hey Sayona, open Chrome")
+            w.voice_job.set_result("Open Chrome")
+            w.poll_voice()
+            self.assertEqual(w.command.text(), "")
+            ask.assert_not_called()
+
+    def test_wake_followup_standby_and_spoken_mute(self):
+        w = self.window
+        w._greeting_pending = False
+        with patch.object(w, "speak_text") as say, patch.object(w, "daily_tasks", return_value="No tasks.") as tasks:
+            w.receive_voice("What is on my schedule today?")
+            tasks.assert_not_called()
+            w.receive_voice("Hey Sayona, what is on my schedule today?")
+            say.assert_called_once_with("No tasks.")
+            self.assertGreater(w._awake_until, app.time.monotonic() + 24)
+            w.receive_voice("My schedule.")
+            self.assertEqual(tasks.call_count, 2)
+            w.receive_voice("Stand by.")
+            w.receive_voice("My schedule.")
+            self.assertEqual(tasks.call_count, 2)
+            w.receive_voice("Hey Sayona, mute my mic.")
+            self.assertTrue(w.mute_button.isChecked())
+            self.assertEqual(w._awake_until, 0)
 
     def click_bell(self):
         view = self.window.matches
@@ -256,3 +343,29 @@ class SportsDisplayTest(unittest.TestCase):
         tomorrow = datetime.now().astimezone() + timedelta(days=1)
         self.assertFalse(ui.can_remind((tomorrow, "", "", "Time TBD", "", "", "pre")))
         self.assertFalse(ui.can_remind((tomorrow, "", "", "Postponed", "", "", "pre")))
+
+
+class OllamaModelTest(unittest.TestCase):
+    def test_streaming_and_qwen_fallback(self):
+        self.assertEqual(app.OLLAMA_MODEL, "llama3.1:8b")
+        self.assertEqual(app.OLLAMA_FALLBACK_MODEL, "qwen2.5:3b")
+        seen = []
+        stream_payload = (
+            b'{"message":{"content":"Hello "}}\n'
+            b'{"message":{"content":"Ridwan."},"done":true}\n'
+        )
+        calls = []
+
+        class FakeOpener:
+            def open(self, req, timeout=90):
+                body = app.json.loads(req.data.decode("utf-8"))
+                calls.append((body["model"], body["stream"]))
+                if body["model"] == "llama3.1:8b":
+                    raise OSError("model missing")
+                return BytesIO(stream_payload)
+
+        with patch.object(app, "build_opener", return_value=FakeOpener()):
+            reply = app.ollama_reply([{"role": "user", "content": "hi"}], on_chunk=seen.append)
+        self.assertEqual(reply, "Hello Ridwan.")
+        self.assertEqual(seen, ["Hello ", "Hello Ridwan."])
+        self.assertEqual(calls, [("llama3.1:8b", True), ("qwen2.5:3b", True)])

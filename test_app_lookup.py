@@ -12,6 +12,7 @@ class AppLookup(unittest.TestCase):
                          "Show open apps", "List my programs", "What's running on my PC right now?"):
             self.assertEqual(sayona.app_query(question), {}, question)
         self.assertEqual(sayona.app_query("Is Chrome open?"), {"chrome": "chrome.exe"})
+        self.assertEqual(sayona.app_query("Is Discord running?"), {"discord": "Discord.exe"})
 
     def test_other_questions_do_not_trigger_lookup(self):
         for question in ("How can I give apps access?", "What are open source apps?",

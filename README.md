@@ -1,14 +1,43 @@
-# Sayona — Phase 1 starter
+# Sayona for Windows
 
 Extract the folder somewhere permanent on Windows before enabling startup.
 Open that folder in PowerShell and run:
 
     python -m venv .venv
     .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+    .\.venv\Scripts\python.exe setup_voice.py
     .\.venv\Scripts\python.exe sayona.py
 
-An internet connection is required to install PySide6 and fetch headlines. The
+Installation downloads the dependencies and a verified English Whisper model
+(about 148 MB). You can skip the model download if you only want to type.
+Live data, online searches and streaming still need a connection. The
 briefing uses BBC World and Al Jazeera feeds. Activate a headline to open it.
+
+## Hands-free voice
+
+Sayona opens on the Assistant HUD. It greets you on launch, when reopened
+from the tray, on restore and after waking up. Under **Voice & Wake**, edit
+your name, the wake phrase, the greeting or the automatic speech setting.
+The greeting accepts `{name}` and `{time_of_day}`.
+
+1. Wait for **READY**, then say **Hey Sayona, what's on my schedule today?**
+2. When the HUD says **LISTENING**, ask a follow-up without repeating the
+   wake phrase. Each spoken reply gives you another 25 seconds. Say
+   **Stand by** to end the conversation early.
+3. Use **Mute mic** in the sidebar, **Ctrl+Shift+M** with Sayona focused, or
+   the tray's **Mute microphone** option. You can also say **Hey Sayona,
+   mute my mic**. Muting stops input, discards pending recognition and stays
+   on across restarts. Use the same controls to unmute. Mute affects only
+   Sayona's microphone input. You can still hear the greeting and replies.
+4. Listening pauses while Sayona speaks. Hidden and minimized listening is
+   off by default. Enable it separately in **Voice & Wake** if desired.
+
+Hands-free mode processes microphone audio locally with Whisper to detect
+the wake phrase and transcribe English speech. It does not save recordings.
+Recognized commands can send text to online services for requests such as
+web searches. Use the Windows default input device. If the level meter stays
+flat, check Windows microphone access and the selected input, then toggle
+**Hands-free** off and back on to retry.
 
 ## Check the installation
 
@@ -76,8 +105,8 @@ Results, and a searchable competition list under Preferences.
 
 ## Open a Windows app
 
-Choose **Assistant → Open app** or type "Open Spotify" in either chat. For voice,
-click the microphone, dictate the command, check the text and press Enter.
+Choose **Assistant → Open app** or type "Open Spotify" in either chat. For hands-free voice,
+say "Hey Sayona, open Spotify."
 "Is Spotify open?" only checks its status. "Show open apps" lists open windows.
 
 The local launcher handles Spotify, Chrome, Edge, Brave, Firefox, Opera, VS Code,
@@ -91,10 +120,9 @@ means Windows accepted the request. For music, use the commands below.
 
 Sign in to Spotify Desktop on Windows. Sayona uses spotify_cli.exe from
 the same installation folder as Spotify.exe. No separate API key is needed.
-Type in Assistant or the floating chat. For voice, dictate and press Enter.
-To skip Enter for Spotify commands, enable **Auto-play voice commands** in
-Assistant and tap the mic with an empty message field. Sayona listens once.
-Other dictated messages still wait for review.
+Type in Assistant or the floating chat, or say "Hey Sayona" followed by
+a command. Hands-free requests run directly. **Auto-play music** controls
+only the optional one-shot dictation button with an empty message field.
 
 - “Play I Want It That Way by Backstreet Boys” searches for a matching track.
 - “Open Spotify and play Yellow by Coldplay” works as a single request.
@@ -112,12 +140,12 @@ reporting that a requested song is playing.
 Start Ollama with qwen2.5:3b already installed, then open the Assistant tab.
 General chat uses the local Ollama service on 127.0.0.1:11434. A question
 such as "Is Chrome open?" uses the Windows process list. A running process
-may have no visible window. The microphone button starts one Windows
-dictation attempt. Review the recognized words before sending them. Dictation
-needs an installed Windows speech recognizer and microphone permission.
+may have no visible window. For optional one-shot dictation, click the
+microphone in the message field and review the text before sending.
 
-In Settings, change the greeting, animation, spoken replies, match reminder
-timing or the road destination. Road traffic opens directions in Google Maps.
+In Settings, change the dashboard name, animation, spoken replies to typed
+messages, match reminder timing or the road destination. Road traffic opens
+directions in Google Maps.
 Enable the floating assistant to chat with the main window hidden. Drag the
 orb to move it, click to chat, and use its bell for recent notifications.
 
