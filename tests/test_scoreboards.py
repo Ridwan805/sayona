@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from scoreboards import DOMESTIC, INTERNATIONAL, fetch_board, follows, parse_board, sport_of, unique_finals
+from sports.scoreboards import DOMESTIC, INTERNATIONAL, fetch_board, follows, parse_board, sport_of, unique_finals
 
 
 def event(**changes):
@@ -75,7 +75,7 @@ class Scoreboards(unittest.TestCase):
     def test_single_day_requests(self):
         for feed, slug in [("cricket", "21320"), ("soccer", "eng.fa"), ("football/nfl", "nfl")]:
             data = board(feed.split("/")[0], slug, "League", event())
-            with patch("scoreboards.urlopen", return_value=io.BytesIO(json.dumps(data).encode())) as request:
+            with patch("sports.scoreboards.urlopen", return_value=io.BytesIO(json.dumps(data).encode())) as request:
                 self.assertEqual(len(fetch_board(feed, date(2026, 12, 14))), 1)
                 params = parse_qs(urlparse(request.call_args.args[0].full_url).query)
                 self.assertEqual(params["dates"], ["20261214"])

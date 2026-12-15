@@ -11,7 +11,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 
-import design as ui
+from hud import design as ui
 import sayona as app
 
 
@@ -30,7 +30,7 @@ class DashboardTest(unittest.TestCase):
         stack.enter_context(patch.object(app.QSystemTrayIcon, "show"))
         stack.enter_context(patch.object(app, "bundled_football_results", return_value=[]))
         stack.enter_context(patch.object(app, "bundled_sports_fixtures", return_value=[]))
-        stack.enter_context(patch("team_badges.bundled_logos", return_value={}))
+        stack.enter_context(patch("sports.team_badges.bundled_logos", return_value={}))
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         app.initialize_database(self.db)
@@ -200,7 +200,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(w.tabs.currentWidget(), w.sports_tab)
 
     @patch("sayona.ollama_reply")
-    @patch("app_launcher.launch", return_value="Opening Spotify.")
+    @patch("controllers.app_launcher.launch", return_value="Opening Spotify.")
     def test_spotify_commands_menu_and_floating_chat(self, launch, ollama):
         w = self.window
         w.navigation.setCurrentRow(5)
@@ -225,8 +225,8 @@ class DashboardTest(unittest.TestCase):
         ollama.assert_not_called()
 
     @patch("sayona.ollama_reply")
-    @patch("app_launcher.launch")
-    @patch("spotify_player.execute", return_value="Spotify test reply")
+    @patch("controllers.app_launcher.launch")
+    @patch("controllers.spotify_player.execute", return_value="Spotify test reply")
     def test_music_in_assistant_and_quick_chat(self, execute, launch, ollama):
         w = self.window
         w.navigation.setCurrentRow(5)
@@ -244,8 +244,8 @@ class DashboardTest(unittest.TestCase):
         launch.assert_not_called()
         ollama.assert_not_called()
 
-    @patch("desktop.dictate", side_effect=["Play Yellow by Coldplay", "Play Yellow by Coldplay", "Open Chrome"])
-    @patch("spotify_player.execute", return_value="Spotify test reply")
+    @patch("controllers.desktop.dictate", side_effect=["Play Yellow by Coldplay", "Play Yellow by Coldplay", "Open Chrome"])
+    @patch("controllers.spotify_player.execute", return_value="Spotify test reply")
     def test_voice_playback_is_opt_in_and_music_only(self, execute, dictate):
         w = self.window
         w.navigation.setCurrentRow(5)
@@ -279,7 +279,7 @@ class DashboardTest(unittest.TestCase):
         return w.conversation.item(w.conversation.count()-1).text()
 
     @patch("sayona.ollama_reply", return_value="An explanation")
-    @patch("assistant_search.online")
+    @patch("tools.assistant_search.online")
     def test_search_follow_up_and_reset(self, online, chat):
         w = self.window
         w.navigation.setCurrentRow(5)
@@ -299,8 +299,8 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(open_hit.call_count, 1)
 
     @patch("sayona.ollama_reply")
-    @patch("assistant_search.online")
-    @patch("assistant_search.files")
+    @patch("tools.assistant_search.online")
+    @patch("tools.assistant_search.files")
     def test_local_search_and_schedule_do_not_use_network(self, files, online, llm):
         files.return_value = app.search.Results("Found files", [])
         self.chat("Find my CV")

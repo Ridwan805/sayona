@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-import assistant_search as search
+from tools import assistant_search as search
 
 
 class SearchTest(unittest.TestCase):
@@ -31,7 +31,7 @@ class SearchTest(unittest.TestCase):
                        "Find my password", "Find the folder named Personal", "Find an API key",
                        r"Search the web for C:\Users\Example\file.txt", "Search online for name@example.com"):
             self.assertIn(search.parse(prompt).kind, ("files", "private"), prompt)
-        with patch("assistant_search.fetch") as fetch:
+        with patch("tools.assistant_search.fetch") as fetch:
             search.online(search.Search("private", ""))
             fetch.assert_not_called()
 
@@ -58,7 +58,7 @@ class SearchTest(unittest.TestCase):
                 self.assertEqual(search.files("Notes folder", [root]).hits[0].path, root / "Notes")
                 self.assertFalse(search.files("unknown request", [root]).hits)
 
-    @patch("assistant_search.fetch")
+    @patch("tools.assistant_search.fetch")
     def test_web_search_only_sends_query_and_returns_safe_unique_links(self, fetch):
         fetch.return_value = b"""<rss><channel>
             <item><title>Ignored</title><link>file:///example</link></item>
@@ -70,7 +70,7 @@ class SearchTest(unittest.TestCase):
         params = parse_qs(urlsplit(fetch.call_args.args[0]).query)
         self.assertEqual(params, {"q": ["python & data"], "format": ["rss"]})
 
-    @patch("assistant_search.fetch")
+    @patch("tools.assistant_search.fetch")
     def test_fallback_and_offline(self, fetch):
         wiki = {"query": {"search": [{"title": "B", "pageid": 12, "snippet": "<b>topic</b>"}]}}
         fetch.side_effect = [OSError("offline"), json.dumps(wiki).encode()]
@@ -81,7 +81,7 @@ class SearchTest(unittest.TestCase):
         fetch.side_effect = OSError("offline")
         self.assertIn("unavailable", search.online(request).message)
 
-    @patch("assistant_search.fetch")
+    @patch("tools.assistant_search.fetch")
     def test_paper_results(self, fetch):
         fetch.return_value = json.dumps({"message": {"items": [
             {"title": ["Example paper"], "DOI": "10.1/example", "published": {"date-parts": [[2025]]}}

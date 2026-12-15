@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import app_launcher as launcher
+from controllers import app_launcher as launcher
 
 
 class LaunchTests(unittest.TestCase):
@@ -25,9 +25,9 @@ class LaunchTests(unittest.TestCase):
                         "open spotify:track:123", "launch unknown", "Open Spotify, then Calculator"):
             self.assertIsNone(launcher.requested_app(command), command)
 
-    @patch("app_launcher.os.startfile", create=True)
-    @patch("app_launcher.installed_target")
-    @patch("app_launcher.os.name", "nt")
+    @patch("controllers.app_launcher.os.startfile", create=True)
+    @patch("controllers.app_launcher.installed_target")
+    @patch("controllers.app_launcher.os.name", "nt")
     def test_windows_handoff(self, lookup, start):
         lookup.return_value = "spotify:"
         self.assertEqual(launcher.launch("Spotify"), "Opening Spotify.")
@@ -41,11 +41,11 @@ class LaunchTests(unittest.TestCase):
         start.side_effect = PermissionError()
         self.assertIn("couldn't open", launcher.launch("Spotify"))
 
-    @patch("app_launcher.verify_opened", return_value=True)
-    @patch("app_launcher.is_process_running", return_value=False)
-    @patch("app_launcher.os.startfile", create=True)
-    @patch("app_launcher.installed_target")
-    @patch("app_launcher.os.name", "nt")
+    @patch("controllers.app_launcher.verify_opened", return_value=True)
+    @patch("controllers.app_launcher.is_process_running", return_value=False)
+    @patch("controllers.app_launcher.os.startfile", create=True)
+    @patch("controllers.app_launcher.installed_target")
+    @patch("controllers.app_launcher.os.name", "nt")
     def test_discord_launch_focus_and_missing(self, lookup, start, running, verified):
         lookup.return_value = r"C:\Users\pc\AppData\Local\Discord\app-1.0.9165\Discord.exe"
         self.assertEqual(launcher.launch("Discord"), "Opening Discord.")
@@ -53,7 +53,7 @@ class LaunchTests(unittest.TestCase):
         verified.assert_called_once_with("Discord.exe")
 
         running.return_value = True
-        with patch("app_launcher.focus_app_window", return_value=True) as focus:
+        with patch("controllers.app_launcher.focus_app_window", return_value=True) as focus:
             self.assertEqual(launcher.launch("Discord"), "Opening Discord.")
             focus.assert_called_once_with("Discord")
 

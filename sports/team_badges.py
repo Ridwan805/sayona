@@ -10,7 +10,8 @@ from urllib.request import urlopen
 from PySide6.QtCore import Qt, QSize, QRect, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 
-from scoreboards import sport_of, team_key
+from core.paths import data_file
+from sports.scoreboards import sport_of, team_key
 
 BASE = "https://a.espncdn.com/i/teamlogos/"
 ROLE = Qt.ItemDataRole.UserRole + 1
@@ -18,7 +19,7 @@ SIZE = QSize(84, 42)
 
 
 def bundled_logos():
-    path = Path(__file__).with_name("team-logos.json")
+    path = data_file("team-logos.json")
     if not path.exists():
         return {}
     groups = json.loads(path.read_text(encoding="utf8"))

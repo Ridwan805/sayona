@@ -9,8 +9,8 @@ import re
 import subprocess
 import time
 
-import app_launcher
-import app_registry as reg
+from controllers import app_launcher
+from controllers import app_registry as reg
 
 ALLOWED_ACTIONS = {"open", "close", "minimize", "maximize", "restore", "focus"}
 _VERB_MAP = {

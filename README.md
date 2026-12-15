@@ -5,8 +5,30 @@ Open that folder in PowerShell and run:
 
     python -m venv .venv
     .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-    .\.venv\Scripts\python.exe setup_voice.py
+    .\.venv\Scripts\python.exe -m voice.setup_voice
     .\.venv\Scripts\python.exe sayona.py
+
+To run the automated test suite or build the standalone Windows executable (`dist\Sayona.exe`):
+
+    .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
+    .\scripts\build_exe.bat
+
+## Project Structure
+
+- `sayona.py` — Main application entry point
+- `core/` — Orchestrator, agent registry, model/permission/task managers, AI providers, intent engine, and `paths.py`
+- `agents/` — Specialized AI agents (`vision`, `email_calendar`, `coding`, `document`, `system`, `research`, `finance`) and `project_builder.py`
+- `controllers/` — App discovery/launch/close, browser, keyboard, desktop, and Spotify controllers
+- `hud/` — JARVIS Mark 58 HUD components, theme, reactor, telemetry, voice & agent settings, and `design.py`
+- `voice/` — Speech recognition (`speech_engine.py`), Kokoro neural TTS (`tts.py`), speech normalization (`voice_speech.py`), and `setup_voice.py`
+- `sports/` — Live/historical scoreboards, sports assistant, and team badges
+- `memory/` — SQLite long-term/short-term memory (`memory_store.py`) and `vector_store.py`
+- `tools/` — Web/paper/file search (`assistant_search.py`) and `price_extractor.py`
+- `assets/` — Bundled `icons/`, `styles/`, and `data/`
+- `scripts/` — Build and utility scripts (`build_exe.bat`)
+- `docs/` — Architecture & recovery docs (`PROJECT_STATE.md`, `RECOVERY_LOG.md`)
+- `tests/` — Automated unit and integration tests (`test_*.py`)
+- `dist/` — Built production executable (`Sayona.exe`)
 
 Installation downloads the dependencies and a verified English Whisper model
 (about 148 MB). You can skip the model download if you only want to type.
@@ -53,7 +75,7 @@ flat, check Windows microphone access and the selected input, then toggle
 Tasks and cached news are stored under %LOCALAPPDATA%\Sayona. Exiting from
 the tray stops background checks. Missed reminders can appear after relaunch.
 
-Keep theme.qss, design.py and desktop.py with the other application files.
+Keep `assets/`, `hud/`, `controllers/`, `core/`, `agents/`, `voice/`, `sports/`, `memory/`, and `tools/` together with `sayona.py`.
 When switching versions, right-click Sayona in the Windows tray and choose
 Quit before launching the updated copy. Closing the main window hides it.
 

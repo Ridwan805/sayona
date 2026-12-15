@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import app_controller as ctrl
-import app_registry as reg
+from controllers import app_controller as ctrl
+from controllers import app_registry as reg
 
 
 def _sample_apps():
@@ -97,7 +97,7 @@ class UniversalAppControlTests(unittest.TestCase):
         self.assertEqual(bulk["pending"]["kind"], "bulk_close")
 
         # Unsaved document protection
-        with patch("app_registry.close_application", return_value=("unsaved", "Microsoft Excel is waiting for you to save your document.")):
+        with patch("controllers.app_registry.close_application", return_value=("unsaved", "Microsoft Excel is waiting for you to save your document.")):
             res = ctrl.execute_actions([ctrl.AppAction("close", "Excel")], apps, running)
         self.assertIn("save your document", res["reply"])
         self.assertEqual(res["pending"]["kind"], "force_close")
@@ -140,8 +140,8 @@ class UniversalAppControlTests(unittest.TestCase):
         self.assertIn("CalculatorApp", reg.resolve_process_stems("Calculator"))
 
     def test_close_verification_states_and_just_opened_context(self):
-        import intent_engine
-        import memory_store
+        from core import intent_engine
+        from memory import memory_store
 
         st = memory_store.ShortTermMemory(last_app="Discord")
         nlu = intent_engine.interpret_intent("Close the application I just opened.", st, use_llm=False)
@@ -158,36 +158,36 @@ class UniversalAppControlTests(unittest.TestCase):
             reg.RunningApp("Antigravity", "Antigravity", 106, "", True),
         ]
 
-        with patch("app_registry.close_application", return_value=("closed", "Discord has been closed.")):
+        with patch("controllers.app_registry.close_application", return_value=("closed", "Discord has been closed.")):
             res = ctrl.execute_actions(ctrl.parse_commands("Close Discord."), apps, running)
         self.assertEqual(res["reply"], "Discord has been closed.")
         self.assertEqual(res["verification"], "closed")
         self.assertEqual(res["matched"], "Discord")
 
-        with patch("app_registry.close_application", return_value=("tray", "Discord is still running in the system tray.")):
+        with patch("controllers.app_registry.close_application", return_value=("tray", "Discord is still running in the system tray.")):
             res_tray = ctrl.execute_actions(ctrl.parse_commands("Close Discord."), apps, running)
         self.assertEqual(res_tray["reply"], "Discord is still running in the system tray.")
         self.assertEqual(res_tray["verification"], "tray")
         self.assertEqual(res_tray["pending"]["kind"], "force_close")
 
-        with patch("app_registry.close_application", return_value=("unsaved", "Google Chrome is waiting for your confirmation.")):
+        with patch("controllers.app_registry.close_application", return_value=("unsaved", "Google Chrome is waiting for your confirmation.")):
             res_unsaved = ctrl.execute_actions(ctrl.parse_commands("Can you close Chrome for me?"), apps, running)
         self.assertEqual(res_unsaved["reply"], "Google Chrome is waiting for your confirmation.")
         self.assertEqual(res_unsaved["verification"], "unsaved")
 
-        with patch("app_registry.close_application", return_value=("not_running", "Spotify isn't currently running.")):
+        with patch("controllers.app_registry.close_application", return_value=("not_running", "Spotify isn't currently running.")):
             res_nr = ctrl.execute_actions(ctrl.parse_commands("Shut down Spotify."), apps, running)
         self.assertEqual(res_nr["reply"], "Spotify isn't currently running.")
         self.assertEqual(res_nr["verification"], "not_running")
 
         # VS Code running process name "Code" must match "Close VS Code."
-        with patch("app_registry.close_application", return_value=("closed", "Visual Studio Code has been closed.")):
+        with patch("controllers.app_registry.close_application", return_value=("closed", "Visual Studio Code has been closed.")):
             res_code = ctrl.execute_actions(ctrl.parse_commands("Close VS Code."), apps, running)
         self.assertEqual(res_code["matched"], "Visual Studio Code")
         self.assertEqual(res_code["reply"], "Visual Studio Code has been closed.")
 
     def test_ordinary_phrases_do_not_trigger_window_action(self):
-        import intent_engine
+        from core import intent_engine
         for phrase in (
             "Configuring your system",
             "Show configuring your system",

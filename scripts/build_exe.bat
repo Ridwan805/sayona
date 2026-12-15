@@ -1,7 +1,6 @@
 @echo off
 setlocal
-set "APP_DIR=%~dp0"
-if "%APP_DIR:~-1%"=="\" set "APP_DIR=%APP_DIR:~0,-1%"
+for %%I in ("%~dp0..") do set "APP_DIR=%%~fI"
 
 if exist "%APP_DIR%\.venv\Scripts\python.exe" (
     set "PYTHON_EXE=%APP_DIR%\.venv\Scripts\python.exe"
@@ -13,35 +12,36 @@ if exist "%APP_DIR%\.venv\Scripts\python.exe" (
 
 taskkill /IM Sayona.exe /F >nul 2>&1
 
-if exist "%APP_DIR%\Sayona.exe" (
-    echo Backing up existing Sayona.exe to Sayona.exe.bak...
-    copy /Y "%APP_DIR%\Sayona.exe" "%APP_DIR%\Sayona.exe.bak" >nul
+if not exist "%APP_DIR%\dist" mkdir "%APP_DIR%\dist"
+if exist "%APP_DIR%\dist\Sayona.exe" (
+    echo Backing up existing dist\Sayona.exe to dist\Sayona.exe.bak...
+    copy /Y "%APP_DIR%\dist\Sayona.exe" "%APP_DIR%\dist\Sayona.exe.bak" >nul
 )
 
 set "BUILD_TMP=%TEMP%\sayona_pyinstaller_build"
 if exist "%BUILD_TMP%" rmdir /S /Q "%BUILD_TMP%"
 mkdir "%BUILD_TMP%\work" "%BUILD_TMP%\spec"
 
-echo Building Sayona.exe from %APP_DIR%\sayona.py...
+echo Building dist\Sayona.exe from %APP_DIR%\sayona.py...
 "%PYTHON_EXE%" -m PyInstaller ^
     --noconfirm ^
     --clean ^
     --onefile ^
     --windowed ^
     --name Sayona ^
-    --icon "%APP_DIR%\sayona.ico" ^
-    --distpath "%APP_DIR%" ^
+    --icon "%APP_DIR%\assets\icons\sayona.ico" ^
+    --distpath "%APP_DIR%\dist" ^
     --workpath "%BUILD_TMP%\work" ^
     --specpath "%BUILD_TMP%\spec" ^
     --paths "%APP_DIR%" ^
     --exclude-module tests ^
-    --add-data "%APP_DIR%\theme.qss;." ^
-    --add-data "%APP_DIR%\team-logos.json;." ^
-    --add-data "%APP_DIR%\sports-fixtures.jsonl;." ^
-    --add-data "%APP_DIR%\football-results.jsonl;." ^
+    --add-data "%APP_DIR%\assets;assets" ^
     --add-data "%APP_DIR%\hud;hud" ^
     --add-data "%APP_DIR%\core;core" ^
     --add-data "%APP_DIR%\agents;agents" ^
+    --add-data "%APP_DIR%\controllers;controllers" ^
+    --add-data "%APP_DIR%\sports;sports" ^
+    --add-data "%APP_DIR%\voice;voice" ^
     --add-data "%APP_DIR%\tools;tools" ^
     --add-data "%APP_DIR%\memory;memory" ^
     --collect-data faster_whisper ^
@@ -58,26 +58,28 @@ echo Building Sayona.exe from %APP_DIR%\sayona.py...
     --hidden-import kokoro_onnx ^
     --hidden-import sounddevice ^
     --hidden-import numpy ^
-    --hidden-import ai_providers ^
-    --hidden-import browser_control ^
-    --hidden-import coding_agent ^
-    --hidden-import intent_engine ^
-    --hidden-import keyboard_control ^
-    --hidden-import memory_store ^
-    --hidden-import app_controller ^
-    --hidden-import app_launcher ^
-    --hidden-import app_registry ^
-    --hidden-import assistant_search ^
-    --hidden-import spotify_player ^
-    --hidden-import sports_assistant ^
-    --hidden-import scoreboards ^
-    --hidden-import team_badges ^
-    --hidden-import design ^
-    --hidden-import desktop ^
+    --hidden-import core.ai_providers ^
+    --hidden-import core.intent_engine ^
+    --hidden-import core.paths ^
+    --hidden-import controllers.app_controller ^
+    --hidden-import controllers.app_launcher ^
+    --hidden-import controllers.app_registry ^
+    --hidden-import controllers.browser_control ^
+    --hidden-import controllers.desktop ^
+    --hidden-import controllers.keyboard_control ^
+    --hidden-import controllers.spotify_player ^
+    --hidden-import agents.project_builder ^
+    --hidden-import memory.memory_store ^
+    --hidden-import tools.assistant_search ^
+    --hidden-import sports.sports_assistant ^
+    --hidden-import sports.scoreboards ^
+    --hidden-import sports.team_badges ^
     --hidden-import voice ^
-    --hidden-import voice_speech ^
-    --hidden-import tts ^
-    --hidden-import setup_voice ^
+    --hidden-import voice.speech_engine ^
+    --hidden-import voice.voice_speech ^
+    --hidden-import voice.tts ^
+    --hidden-import voice.setup_voice ^
+    --hidden-import hud.design ^
     --hidden-import hud.agent_settings ^
     --hidden-import hud.background ^
     --hidden-import hud.navigation ^
@@ -97,5 +99,5 @@ if errorlevel 1 (
 )
 
 if exist "%BUILD_TMP%" rmdir /S /Q "%BUILD_TMP%"
-echo [OK] Built %APP_DIR%\Sayona.exe successfully.
+echo [OK] Built %APP_DIR%\dist\Sayona.exe successfully.
 endlocal

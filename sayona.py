@@ -16,12 +16,19 @@ from urllib.request import ProxyHandler, Request, build_opener, urlopen
 import xml.etree.ElementTree as ET
 
 import voice
-import tts
-import ai_providers
-import browser_control
-import coding_agent
-import intent_engine
-import keyboard_control
+from voice import tts
+from core import ai_providers, intent_engine
+from core.paths import STARTUP_SHORTCUT, USER_DATA_DIR, data_file
+from controllers import (
+    app_controller,
+    app_launcher,
+    app_registry,
+    browser_control,
+    desktop,
+    keyboard_control,
+    spotify_player,
+)
+from agents import project_builder as coding_agent
 from agents.base_agent import AgentResponse
 from agents.coding_agent import CodingAgent
 from agents.document_agent import DocumentAgent
@@ -37,19 +44,14 @@ from core.permission_manager import PermissionManager
 from core.task_manager import TaskManager
 from hud import agent_settings as hud_agent_settings
 from memory.vector_store import SemanticMemoryStore
-import memory_store
-import app_controller
-import app_launcher
-import app_registry
-import assistant_search as search
-import spotify_player
-import design as ui
-import desktop
+from memory import memory_store
+from tools import assistant_search as search
+from hud import design as ui
 from hud import background as hud_bg, navigation as hud_nav, overlays as hud_overlays, panel as hud_panel, reactor as hud_reactor
 from hud import startup_animation as hud_startup, telemetry as hud_tel, theme as hud_theme, voice_settings as hud_voice_settings, voice_visualizer as hud_vis
-import sports_assistant as sports_chat
-from team_badges import TeamBadges
-from scoreboards import FEEDS as BOARDS, SPORTS, fetch_board, follows, sport_of, unique_finals
+from sports import sports_assistant as sports_chat
+from sports.team_badges import TeamBadges
+from sports.scoreboards import FEEDS as BOARDS, SPORTS, fetch_board, follows, sport_of, unique_finals
 
 from PySide6.QtCore import QSize, QDateTime, QEvent, QTime, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QIcon, QPainter, QPen, QPixmap, QRadialGradient, QColor
@@ -96,8 +98,8 @@ SPORT_NEWS_GROUPS = {
     "Other sports": {"BBC Sport": "https://feeds.bbci.co.uk/sport/rss.xml",
                      "Guardian Sport": "https://www.theguardian.com/uk/sport/rss"},
 }
-DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Sayona"
-STARTUP = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup/Sayona.vbs"
+DATA = USER_DATA_DIR
+STARTUP = STARTUP_SHORTCUT
 
 
 OLLAMA_MODEL = "llama3.1:8b"
@@ -490,7 +492,7 @@ FOOTBALL_HISTORY = {"Premier League": "en.1", "La Liga": "es.1"}
 
 
 def bundled_sports_fixtures():
-    archive = Path(__file__).with_name("sports-fixtures.jsonl")
+    archive = data_file("sports-fixtures.jsonl")
     if not archive.is_file():
         return []
     return [
@@ -502,7 +504,7 @@ def bundled_sports_fixtures():
 
 
 def bundled_football_results():
-    archive = Path(__file__).with_name("football-results.jsonl")
+    archive = data_file("football-results.jsonl")
     if not archive.is_file():
         return []
     rows = (json.loads(line) for line in archive.read_text(encoding="utf-8-sig").splitlines() if line)

@@ -3,8 +3,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import browser_control as bc
+from controllers import browser_control as bc
 
 
 class BrowserControlTests(unittest.TestCase):
@@ -81,8 +80,8 @@ class BrowserControlTests(unittest.TestCase):
 
     def test_chrome_launch_and_new_tab_execution(self):
         act = bc.parse_browser_command("Okay, go to the Chrome and find me the current RAM prices.")
-        with patch("browser_control.find_browser_exe", return_value=r"C:\Program Files\Google\Chrome\Application\chrome.exe"), \
-             patch("app_launcher.is_process_running", return_value=True), \
+        with patch("controllers.browser_control.find_browser_exe", return_value=r"C:\Program Files\Google\Chrome\Application\chrome.exe"), \
+             patch("controllers.app_launcher.is_process_running", return_value=True), \
              patch("subprocess.Popen") as popen:
             reply = bc.execute_browser_action(act)
         popen.assert_called_once()
@@ -97,14 +96,14 @@ class BrowserControlTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *a): pass
             def read(self): return fake_json.encode()
-        with patch("browser_control.urlopen", return_value=_Resp()):
+        with patch("controllers.browser_control.urlopen", return_value=_Resp()):
             act = bc.interpret_browser_with_ollama("Okay go to Chrome uh find RAM prices in Bangladesh")
         self.assertIsNotNone(act)
         self.assertEqual(act.url, "https://www.google.com/search?q=current+RAM+prices+in+Bangladesh")
 
     def test_price_queries_and_tts_speech_cleanup(self):
-        import tts
-        import assistant_search as search
+        from voice import tts
+        from tools import assistant_search as search
 
         p1 = bc.parse_browser_command("RAM prices")
         self.assertIsNotNone(p1)
@@ -124,20 +123,20 @@ class BrowserControlTests(unittest.TestCase):
         self.assertNotIn("dash", tts.clean_for_speech("7000-7500"))
 
         fake_hit = search.Hit("Test Headline", "BBC World · Mon", "https://www.bbc.com/news/1")
-        with patch("assistant_search.fetch", return_value=b"<rss/>"), \
-             patch("assistant_search.rss_results", return_value=iter([fake_hit])):
+        with patch("tools.assistant_search.fetch", return_value=b"<rss/>"), \
+             patch("tools.assistant_search.rss_results", return_value=iter([fake_hit])):
             news_res = search.online(search.Search("news", "Dhaka"))
         self.assertIn("BBC World", news_res.message)
         self.assertNotIn("Bing", news_res.message)
 
-        with patch("assistant_search.fetch", return_value=b"<rss/>"), \
-             patch("assistant_search.rss_results", return_value=iter([fake_hit])):
+        with patch("tools.assistant_search.fetch", return_value=b"<rss/>"), \
+             patch("tools.assistant_search.rss_results", return_value=iter([fake_hit])):
             web_res = search.online(search.Search("web", "RAM prices"))
         self.assertIn("bbc.com", web_res.message)
         self.assertNotIn("Bing", web_res.message)
 
     def test_click_link_commands(self):
-        import assistant_search as search
+        from tools import assistant_search as search
 
         ctx = {"query": "RAM prices in Bangladesh", "platform": "google", "browser": "chrome"}
         c1 = bc.parse_click_command("Click the first link", last_context=ctx)
@@ -154,7 +153,7 @@ class BrowserControlTests(unittest.TestCase):
         self.assertEqual(c3.query, "TechLand BD")
 
         # UIA direct click path
-        with patch("browser_control._uia_click_browser_link", return_value="Desktop RAM Price in Bangladesh"):
+        with patch("controllers.browser_control._uia_click_browser_link", return_value="Desktop RAM Price in Bangladesh"):
             res = bc.click_browser_link(c1, last_context=ctx)
         self.assertEqual(res, "Opening Desktop RAM Price in Bangladesh.")
 
@@ -163,8 +162,8 @@ class BrowserControlTests(unittest.TestCase):
             search.Hit("Desktop RAM Price in Bangladesh", "Star Tech", "https://www.startech.com.bd/component/ram"),
             search.Hit("Desktop Ram price in Bangladesh 2026", "Ryans", "https://www.ryans.com/ram"),
         ]
-        with patch("browser_control._uia_click_browser_link", return_value=None), \
-             patch("browser_control.execute_browser_action", return_value="Opening Desktop Ram price in Bangladesh 2026 in Google Chrome.") as ex:
+        with patch("controllers.browser_control._uia_click_browser_link", return_value=None), \
+             patch("controllers.browser_control.execute_browser_action", return_value="Opening Desktop Ram price in Bangladesh 2026 in Google Chrome.") as ex:
             res2 = bc.click_browser_link(bc.parse_click_command("Click the second link", last_context=ctx), last_hits=hits, last_context=ctx)
         self.assertEqual(ex.call_args[0][0].url, "https://www.ryans.com/ram")
         self.assertIn("Opening", res2)

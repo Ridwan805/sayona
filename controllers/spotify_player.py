@@ -7,7 +7,7 @@ import subprocess
 import time
 import unicodedata
 
-import app_launcher
+from controllers import app_launcher
 
 
 @dataclass(frozen=True)

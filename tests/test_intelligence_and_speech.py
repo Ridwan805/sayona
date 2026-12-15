@@ -12,14 +12,12 @@ import numpy as np
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import app_controller
-import app_launcher
-import intent_engine
-import memory_store
-import spotify_player
-import sports_assistant as sports_chat
+from controllers import app_controller
+from controllers import app_launcher
+from core import intent_engine
+from memory import memory_store
+from controllers import spotify_player
+from sports import sports_assistant as sports_chat
 import voice
 from hud.voice_settings import VoiceSettingsPanel
 

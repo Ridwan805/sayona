@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-import coding_agent as legacy_builder
+from agents import project_builder as legacy_builder
 from agents.base_agent import AgentRequest, AgentResponse, BaseAgent
 from core.permission_manager import PermissionManager
 

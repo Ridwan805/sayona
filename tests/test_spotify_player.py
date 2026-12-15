@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from unittest.mock import call, patch
 
-import spotify_player as player
+from controllers import spotify_player as player
 
 URI = "spotify:track:" + "a" * 22
 COVER = "spotify:track:" + "b" * 22
@@ -37,7 +37,7 @@ class Parsing(unittest.TestCase):
         self.assertIsNone(player.choose(SONG, [RESULTS["tracks"]["items"][0]]))
         self.assertIsNone(player.choose(SONG, [{"uri": URI + " --device elsewhere", "name": SONG.title}]))
 
-    @patch("spotify_player.subprocess.run")
+    @patch("controllers.spotify_player.subprocess.run")
     def test_search_text_passed_as_one_argument(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, '{"tracks":[]}', "")
         title = "One & Two | Three"
@@ -46,9 +46,9 @@ class Parsing(unittest.TestCase):
         self.assertFalse(run.call_args.kwargs.get("shell", False))
 
 
-@patch("spotify_player.time.sleep", return_value=None)
-@patch("spotify_player.cli_path", return_value="cli")
-@patch("spotify_player.command")
+@patch("controllers.spotify_player.time.sleep", return_value=None)
+@patch("controllers.spotify_player.cli_path", return_value="cli")
+@patch("controllers.spotify_player.command")
 class Playback(unittest.TestCase):
     def test_start_search_play_verify(self, command, path, sleep):
         command.side_effect = [player.SpotifyError("not running"), {}, {"logged_in": True}, RESULTS, {},

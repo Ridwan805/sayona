@@ -12,8 +12,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 import webbrowser
 
-import app_launcher
-import assistant_search as search
+from controllers import app_launcher
+from tools import assistant_search as search
 
 
 BROWSER_CHOICES = (

@@ -12,5 +12,8 @@ __pycache__/
 *.log
 *.zip
 .voice-runtime/
+dist/
+build/
+*.spec
 *.exe
 *.bak

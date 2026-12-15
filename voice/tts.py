@@ -6,7 +6,7 @@ import threading
 
 import numpy as np
 
-from setup_voice import RUNTIME
+from voice.setup_voice import RUNTIME
 
 KOKORO_MODEL = RUNTIME / "kokoro-v1.0.onnx"
 KOKORO_VOICES = RUNTIME / "voices-v1.0.bin"
@@ -53,7 +53,7 @@ def polish_audio(samples: np.ndarray, sr: int = 24000, enabled: bool = True) -> 
     return np.clip(audio, -1.0, 1.0)
 
 
-import voice_speech
+from voice import voice_speech
 
 
 def clean_for_speech(text: str) -> str:

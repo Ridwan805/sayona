@@ -2,9 +2,9 @@ from datetime import datetime, timedelta
 import unittest
 from unittest.mock import patch
 
-from scoreboards import parse_board, sport_of, team_key
-from sports_assistant import BDT, kickoff_lines, league_pair, match_lines, news_lines, parse_query, retrieve, time_followup
-from team_badges import bundled_logos
+from sports.scoreboards import parse_board, sport_of, team_key
+from sports.sports_assistant import BDT, kickoff_lines, league_pair, match_lines, news_lines, parse_query, retrieve, time_followup
+from sports.team_badges import bundled_logos
 from test_scoreboards import board, event
 
 
@@ -40,7 +40,7 @@ class SportsChat(unittest.TestCase):
         self.assertIsNone(parse_query("Is Chrome running?", self.today))
         self.assertIsNone(parse_query("How is the weather today?", self.today))
 
-    @patch("sports_assistant.fetch_board")
+    @patch("sports.sports_assistant.fetch_board")
     def test_failures_saved_results_and_no_false_live(self, fetch):
         fetch.side_effect = OSError("offline")
         q = parse_query("La Liga results today", self.today)
@@ -69,7 +69,7 @@ class SportsChat(unittest.TestCase):
         sample["competitors"][0]["logo"] = expected
         rows = parse_board("cricket", board("cricket", "21320", "Qualifier", sample))
         self.assertEqual(rows.logos["Cricket", "nepal"], expected)
-        with patch("sports_assistant.fetch_board", return_value=rows):
+        with patch("sports.sports_assistant.fetch_board", return_value=rows):
             q = parse_query("live cricket", self.today)
             merged, _ = retrieve(q, set())
             self.assertEqual(merged.logos, rows.logos)

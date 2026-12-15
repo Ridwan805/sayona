@@ -6,7 +6,7 @@ import re
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from memory_store import LongTermMemory, ShortTermMemory, parse_memory_command
+from memory.memory_store import LongTermMemory, ShortTermMemory, parse_memory_command
 
 
 ALLOWED_INTENTS = frozenset({

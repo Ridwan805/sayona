@@ -46,7 +46,7 @@ class VoiceTest(unittest.TestCase):
             self.assertEqual(voice.dictate(stop_event=stop), "")
             engine.assert_not_called()
 
-    @patch("voice.engine")
+    @patch("voice.speech_engine.engine")
     @patch("sounddevice.RawInputStream")
     def test_mute_during_capture_closes_stream_and_discards_audio(self, stream, engine):
         stop = threading.Event()
@@ -55,7 +55,7 @@ class VoiceTest(unittest.TestCase):
         stream.return_value.__exit__.assert_called_once()
         engine.return_value.transcribe.assert_not_called()
 
-    @patch("voice.engine")
+    @patch("voice.speech_engine.engine")
     def test_cancel_during_recognition_and_ignore_low_confidence(self, engine):
         stop = threading.Event()
         raw = b"\x00\x01" * voice.FRAMES
@@ -70,7 +70,7 @@ class VoiceTest(unittest.TestCase):
 
     def test_kokoro_tts_voices_and_polish(self):
         import numpy as np
-        import tts
+        from voice import tts
         raw = np.sin(np.linspace(0, 40, 2400, dtype=np.float32)) * 0.5
         polished = tts.polish_audio(raw, 24000, enabled=True)
         self.assertEqual(len(polished), len(raw))

@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, QPointF, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 
-import design as ui
+from hud import design as ui
 
 from voice import dictate, VoiceError
 

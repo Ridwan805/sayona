@@ -9,7 +9,8 @@ from urllib.request import urlopen
 import re
 import unicodedata
 
-from scoreboards import BoardRows, FEEDS, SPORTS, fetch_board, follows, sport_of, unique_finals, team_key
+from core.paths import data_file
+from sports.scoreboards import BoardRows, FEEDS, SPORTS, fetch_board, follows, sport_of, unique_finals, team_key
 
 
 def normalize(text):
@@ -137,10 +138,9 @@ def kickoff_lines(rows, zone):
 @lru_cache(maxsize=1)
 def league_teams():
     """Resolve known clubs from the same local roster used for team badges."""
-    root = Path(__file__).parent
     try:
-        logos = json.loads((root / "team-logos.json").read_text(encoding="utf8"))["Football"]
-        fixtures = (root / "sports-fixtures.jsonl").read_text(encoding="utf-8-sig").splitlines()
+        logos = json.loads(data_file("team-logos.json").read_text(encoding="utf8"))["Football"]
+        fixtures = data_file("sports-fixtures.jsonl").read_text(encoding="utf-8-sig").splitlines()
         clubs = {}
         for line in fixtures:
             _, league, home, away, _ = json.loads(line)

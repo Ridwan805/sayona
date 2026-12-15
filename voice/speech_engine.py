@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from setup_voice import MODEL, RUNTIME
+from voice.setup_voice import MODEL, RUNTIME
 
 RATE = 16000
 FRAMES = 512  # 32 ms @ 16 kHz (native Silero VAD frame size)

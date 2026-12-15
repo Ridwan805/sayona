@@ -5,28 +5,27 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import ai_providers
-import coding_agent
-import keyboard_control as kc
-import memory_store
+from core import ai_providers
+from agents import project_builder as coding_agent
+from controllers import keyboard_control as kc
+from memory import memory_store
 
 
 class AIAndKeyboardTests(unittest.TestCase):
     def test_smart_reply_providers_and_offline_fallback(self):
         msgs = [{"role": "user", "content": "hi"}]
-        with patch("ai_providers.openai_reply", return_value="GPT reply"):
+        with patch("core.ai_providers.openai_reply", return_value="GPT reply"):
             self.assertEqual(
                 ai_providers.smart_reply(msgs, "openai", lambda _m: "Ollama", openai_key="sk-test"),
                 "GPT reply",
             )
-        with patch("ai_providers.gemini_reply", return_value="Gemini reply"):
+        with patch("core.ai_providers.gemini_reply", return_value="Gemini reply"):
             self.assertEqual(
                 ai_providers.smart_reply(msgs, "gemini", lambda _m: "Ollama", gemini_key="gem-test"),
                 "Gemini reply",
             )
         # Fallback to Ollama when OpenAI fails
-        with patch("ai_providers.openai_reply", side_effect=OSError("offline")):
+        with patch("core.ai_providers.openai_reply", side_effect=OSError("offline")):
             self.assertEqual(
                 ai_providers.smart_reply(msgs, "auto", lambda _m: "Ollama fallback", openai_key="sk-test"),
                 "Ollama fallback",
@@ -63,7 +62,7 @@ class AIAndKeyboardTests(unittest.TestCase):
 
         self.assertIsNone(kc.parse_keyboard_command("Write a poem about space"))
 
-        with patch("keyboard_control._send_unicode_text") as send_txt:
+        with patch("controllers.keyboard_control._send_unicode_text") as send_txt:
             msg = kc.execute_keyboard_action(a1)
         send_txt.assert_called_once_with("hello world")
         self.assertIn("Typed:", msg)

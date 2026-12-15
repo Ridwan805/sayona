@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSizePolicy, QStyledItemDelegate, QStyle, QVBoxLayout, QWidget, QListWidgetItem,
 )
 
-from team_badges import ROLE
+from sports.team_badges import ROLE
 
 U = int(Qt.ItemDataRole.UserRole)
 MATCH, KIND, ARTICLE, BOOKED = U + 5, U + 6, U + 7, U + 8

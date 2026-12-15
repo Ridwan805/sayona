@@ -9,9 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import voice_speech
+from voice import voice_speech
 from agents.base_agent import AgentRequest
 from agents.coding_agent import CodingAgent
 from agents.document_agent import DocumentAgent
