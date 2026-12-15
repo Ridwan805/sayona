@@ -1,6 +1,7 @@
 """Local offline Kokoro TTS with subtle E.D.I.T.H.-inspired clarity and live reactor amplitude sync."""
 from functools import lru_cache
 import math
+import re
 import threading
 
 import numpy as np
@@ -52,9 +53,17 @@ def polish_audio(samples: np.ndarray, sr: int = 24000, enabled: bool = True) -> 
     return np.clip(audio, -1.0, 1.0)
 
 
+import voice_speech
+
+
+def clean_for_speech(text: str) -> str:
+    """Normalize ranges, Bangladeshi currency, and punctuation so TTS speaks naturally."""
+    return voice_speech.to_spoken_text(text)
+
+
 def synthesize(text: str, voice: str = "af_heart", speed: float = 1.02, polish: bool = True):
     """Synthesize speech locally with Kokoro ONNX, returning (float32_samples, sample_rate)."""
-    clean = " ".join((text or "").split())
+    clean = clean_for_speech(text)
     if not clean:
         return np.zeros(0, dtype=np.float32), 24000
     samples, sr = _engine().create(clean, voice=voice or "af_heart", speed=speed, lang="en-us")

@@ -53,6 +53,8 @@ BUILTIN_ALIASES = {
     "spot if i": "Spotify",
     "spot if y": "Spotify",
     "steam": "Steam",
+    "riot": "Riot Client",
+    "riot games": "Riot Client",
     "notepad": "Notepad",
     "note pad": "Notepad",
 }
@@ -170,7 +172,13 @@ def _scan_shortcuts(folder: Path, source: str, apps: list[AppEntry]) -> None:
             stem = path.stem
             if any(bad in stem.casefold() for bad in ("uninstall", "readme", "help", "manual", "website")):
                 continue
-            apps.append(AppEntry(name=stem, launch=str(path), kind="path", source=source, ids=_ids_of(stem)))
+            parent_label = path.parent.name if path.parent != folder else ""
+            ids = _ids_of(f"{parent_label} {stem}".strip())
+            if parent_label:
+                pf = fold(parent_label)
+                if pf and pf not in ids:
+                    ids.append(pf)
+            apps.append(AppEntry(name=stem, launch=str(path), kind="path", source=source, ids=ids))
 
 
 def _scan_exe_dir(root: Path, source: str, apps: list[AppEntry], max_depth: int = 2) -> None:
@@ -388,7 +396,7 @@ def score_app(query: str, app: AppEntry) -> int:
     if q in app.ids:
         return 90
     qw, nw = _words(stem), _words(app.name)
-    if qw and nw and (set(qw) <= set(nw) or set(nw) <= set(qw)):
+    if qw and nw and (set(qw) <= set(nw) or (set(nw) <= set(qw) and len(qw) <= len(nw) + 1 and len(nw) >= 2)):
         return max(68, 84 - abs(len(qw) - len(nw)) * 4)
     shared = max([_shared(q, name, both=True)] + [_shared(q, i) for i in app.ids])
     if shared >= SHARED_RATIO:
@@ -412,19 +420,20 @@ def match_apps(query: str, apps: list[AppEntry], aliases: dict[str, str] | None 
             alias_map[k.strip().casefold()] = v.strip()
     mapped = alias_map.get(cleaned.casefold(), cleaned)
 
+    _SRC_RANK = {"Start Menu": 4, "Desktop": 4, "Store": 3, "Registry": 2, "Custom": 2, "Running": 1}
     scored = []
     for app in apps:
         s = max(score_app(mapped, app), score_app(cleaned, app))
         if s >= LOW_CONFIDENCE:
-            scored.append((s, -len(app.name), app))
+            scored.append((s, _SRC_RANK.get(app.source, 0), -len(app.name), app))
     if not scored:
         return MatchResult("none")
-    scored.sort(key=lambda r: (r[0], r[1]), reverse=True)
-    top_score, _, top_app = scored[0]
+    scored.sort(key=lambda r: (r[0], r[1], r[2]), reverse=True)
+    top_score, _, _, top_app = scored[0]
 
     # Detect ambiguity: another distinct app within 5 points when top_score < 98
     close = [top_app]
-    for s, _, app in scored[1:]:
+    for s, _, _, app in scored[1:]:
         if top_score < 98 and top_score - s <= 5 and fold(app.name) != fold(top_app.name):
             close.append(app)
         if len(close) >= 4:

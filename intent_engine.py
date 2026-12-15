@@ -1,5 +1,6 @@
 """Structured natural-language intent interpretation with Ollama llama3.1:8b and contextual memory."""
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 import json
 import re
 from urllib.error import URLError
@@ -18,6 +19,7 @@ ALLOWED_INTENTS = frozenset({
     "sports_query",
     "music_control",
     "reminders_query",
+    "add_reminder",
     "news_query",
     "pc_status",
     "memory_command",
@@ -171,7 +173,69 @@ def _fast_contextual_intent(
     if re.search(r"\b(supposed to do today|my tasks|my schedule|pending tasks|my reminders|upcoming reminders)\b", low):
         return IntentResult(intent="reminders_query", args={"query": text}, confidence=0.95)
 
+    # 11. Add / set reminder ("Remind me to call mom at 5 pm", "Set a reminder to ...")
+    rem = parse_reminder_command(text)
+    if rem is not None:
+        title, due_ts = rem
+        return IntentResult(intent="add_reminder", args={"title": title, "due": due_ts}, confidence=0.95)
+
     return None
+
+
+def parse_reminder_command(text: str, now: datetime | None = None) -> tuple[str, int] | None:
+    """Parse natural reminder creation commands into (title, unix_timestamp)."""
+    raw = " ".join((text or "").split()).strip().rstrip(".!?")
+    m = re.match(
+        r"^(?:please\s+)?(?:remind\s+me\s+(?:to|about|that)?|set\s+(?:a\s+)?reminder\s+(?:to|for|about)?|add\s+(?:a\s+)?reminder\s+(?:to|for|about)?)\s+(.+)$",
+        raw,
+        re.IGNORECASE,
+    )
+    if not m:
+        return None
+    body = m.group(1).strip()
+    if not body:
+        return None
+    ref = now or datetime.now()
+
+    # Relative time: "in 30 minutes", "in 2 hours"
+    rel = re.search(r"\s+in\s+(\d+)\s+(minutes?|mins?|hours?|hrs?)$", body, re.IGNORECASE)
+    if rel:
+        qty = int(rel.group(1))
+        unit = rel.group(2).casefold()
+        delta = timedelta(hours=qty) if unit.startswith(("h",)) else timedelta(minutes=qty)
+        title = body[:rel.start()].strip() or "Reminder"
+        return title, int((ref + delta).timestamp())
+
+    # Clock time: "(today|tomorrow)? (at)? HH(:MM)? (am|pm)?"
+    tm = re.search(
+        r"(?:\s+(today|tomorrow))?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?(?:\s+(today|tomorrow))?$",
+        body,
+        re.IGNORECASE,
+    )
+    if tm and (tm.group(4) or tm.group(3) or " at " in body[tm.start():].lower()):
+        day_word = (tm.group(1) or tm.group(5) or "").casefold()
+        hour = int(tm.group(2))
+        minute = int(tm.group(3) or 0)
+        ampm = (tm.group(4) or "").replace(".", "").casefold()
+        if ampm == "pm" and hour < 12:
+            hour += 12
+        elif ampm == "am" and hour == 12:
+            hour = 0
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            target = ref.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if day_word == "tomorrow" or (day_word != "today" and target <= ref):
+                target += timedelta(days=1)
+            title = body[:tm.start()].strip() or "Reminder"
+            return title, int(target.timestamp())
+
+    # "tomorrow" without clock time -> 9:00 AM tomorrow
+    if re.search(r"\btomorrow$", body, re.IGNORECASE):
+        title = re.sub(r"\s+tomorrow$", "", body, flags=re.IGNORECASE).strip() or "Reminder"
+        target = (ref + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+        return title, int(target.timestamp())
+
+    # No time given -> default 1 hour from now
+    return body, int((ref + timedelta(hours=1)).timestamp())
 
 
 def _validate_llm_json(raw_obj: dict) -> IntentResult:
@@ -183,6 +247,10 @@ def _validate_llm_json(raw_obj: dict) -> IntentResult:
     args = raw_obj.get("args") if isinstance(raw_obj.get("args"), dict) else {}
     # Strip any unsafe keys
     safe_args = {str(k): v for k, v in args.items() if k in {"app", "query", "location", "op", "key", "value"}}
+    if intent in {"open_application", "close_application", "minimize_application", "maximize_application", "focus_application"}:
+        app_val = str(safe_args.get("app") or "").strip()
+        if not app_val or len(app_val.split()) > 4 or re.search(r"\b(your|my|me|configuring|checking|system|conversation|topic)\b", app_val, re.I):
+            return IntentResult(intent="chat")
     actions = []
     if intent == "multi_action" and isinstance(raw_obj.get("actions"), list):
         for item in raw_obj["actions"][:5]:

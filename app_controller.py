@@ -38,6 +38,27 @@ class AppAction:
     force: bool = False
 
 
+_NON_APP_TARGET_RE = re.compile(
+    r"\b(your|my|me|configuring|checking|telling|writing|making|talking|question|conversation|topic|about|something|anything)\b",
+    re.I,
+)
+
+
+def _is_plausible_app_target(target: str) -> bool:
+    words = target.split()
+    if not target or len(words) > 4:
+        return False
+    if re.search(r"[&|;<>`]", target):
+        return False
+    if "." in target and target.endswith((".com", ".org", ".net")):
+        return False
+    if _NON_APP_TARGET_RE.search(target):
+        return False
+    if words[0].casefold() in {"a", "an", "to", "me", "my", "your", "some"}:
+        return False
+    return True
+
+
 def parse_commands(prompt: str) -> list[AppAction] | None:
     """Deterministically parse single or chained Windows application commands."""
     raw = " ".join((prompt or "").strip().split()).strip(" .!?")
@@ -74,13 +95,13 @@ def parse_commands(prompt: str) -> list[AppAction] | None:
         if m:
             verb = _VERB_MAP[m.group(1).casefold()]
             target = _SUFFIX_RE.sub("", m.group(2).strip()).strip(" \"'")
-            if not target or re.search(r"[&|;<>`]", target) or "." in target and target.endswith((".com", ".org", ".net")):
+            if not _is_plausible_app_target(target):
                 return None
             last_verb = verb
             actions.append(AppAction(verb, target))
         elif last_verb is not None and len(clause_clean.split()) <= 4:
             target = _SUFFIX_RE.sub("", clause_clean).strip(" \"'")
-            if not target or re.search(r"[&|;<>`]", target):
+            if not _is_plausible_app_target(target):
                 return None
             actions.append(AppAction(last_verb, target))
         else:
@@ -127,7 +148,13 @@ def launch_entry(entry: reg.AppEntry) -> str:
         if reg.window_action(proc_stem, "focus").startswith("Switched"):
             return f"{entry.name} is already running. Bringing it forward."
     try:
-        os.startfile(entry.launch)
+        if entry.kind == "appid" and entry.launch.startswith("shell:"):
+            subprocess.Popen(
+                ["explorer.exe", entry.launch],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        else:
+            os.startfile(entry.launch)
     except OSError as exc:
         return f"Windows couldn't open {entry.name}. {exc.strerror or 'Check the installation.'}"
     if entry.kind == "path" and entry.process_hint:

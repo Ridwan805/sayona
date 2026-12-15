@@ -185,3 +185,17 @@ class UniversalAppControlTests(unittest.TestCase):
             res_code = ctrl.execute_actions(ctrl.parse_commands("Close VS Code."), apps, running)
         self.assertEqual(res_code["matched"], "Visual Studio Code")
         self.assertEqual(res_code["reply"], "Visual Studio Code has been closed.")
+
+    def test_ordinary_phrases_do_not_trigger_window_action(self):
+        import intent_engine
+        for phrase in (
+            "Configuring your system",
+            "Show configuring your system",
+            "Start configuring your system",
+            "Open a conversation about Python",
+            "Show me the latest news",
+            "Run a quick check on my system",
+        ):
+            self.assertIsNone(ctrl.parse_commands(phrase), f"Should not parse as app control: {phrase}")
+        bad_llm = intent_engine._validate_llm_json({"intent": "focus_application", "args": {"app": "Configuring your system"}})
+        self.assertEqual(bad_llm.intent, "chat")

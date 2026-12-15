@@ -28,6 +28,7 @@ class ShortTermMemory:
     last_weather_location: str = ""
     last_sports_teams: list[str] = field(default_factory=list)
     last_music_query: str = ""
+    last_search: dict = field(default_factory=dict)
     pending_clarification: dict | None = None
 
     def add_turn(self, role: str, content: str) -> None:

@@ -194,7 +194,15 @@ def online(request):
         except (OSError, ValueError, ET.ParseError, TypeError, KeyError, IndexError):
             failed = True
         if hits:
-            return Results(f'{provider} results for “{query}”. Double-click a source or say “open result 1”.', hits)
+            top_domain = urlsplit(hits[0].link).hostname or ""
+            top_domain = re.sub(r"^www\.", "", top_domain)
+            if request.kind == "news":
+                src = hits[0].detail.split(" · ")[0].strip() or top_domain or "news sources"
+                return Results(f'Top news for “{query}” from {src}: {hits[0].title}.', hits)
+            if provider == "Wikipedia":
+                return Results(f'Wikipedia results for “{query}”. Double-click a source or say “open result 1”.', hits)
+            src_note = f" from {top_domain}" if top_domain else ""
+            return Results(f'Found {len(hits)} results for “{query}”{src_note}. Double-click a source or say “open result 1”.', hits)
     if failed:
         return Results("Search is unavailable. Check your connection and try again. Local chat still works.", [])
     return Results(f'I found no results for “{query}”. Try a shorter phrase.', [])

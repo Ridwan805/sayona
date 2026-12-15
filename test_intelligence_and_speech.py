@@ -257,6 +257,25 @@ class MemoryAndIntent50CommandsTests(unittest.TestCase):
         )
         self.assertGreaterEqual(total_tested, 50)
 
+    def test_natural_language_reminder_creation(self):
+        from datetime import datetime
+        ref = datetime(2026, 12, 15, 12, 0, 0)
+        t1, d1 = intent_engine.parse_reminder_command("Remind me to call mom at 5 pm", now=ref)
+        self.assertEqual(t1, "call mom")
+        self.assertEqual(datetime.fromtimestamp(d1), datetime(2026, 12, 15, 17, 0, 0))
+
+        t2, d2 = intent_engine.parse_reminder_command("Set a reminder to drink water in 30 minutes", now=ref)
+        self.assertEqual(t2, "drink water")
+        self.assertEqual(datetime.fromtimestamp(d2), datetime(2026, 12, 15, 12, 30, 0))
+
+        t3, d3 = intent_engine.parse_reminder_command("Add a reminder for team meeting tomorrow at 9:30 am", now=ref)
+        self.assertEqual(t3, "team meeting")
+        self.assertEqual(datetime.fromtimestamp(d3), datetime(2026, 12, 16, 9, 30, 0))
+
+        nlu = intent_engine.interpret_intent("Remind me to submit the report at 6 pm", self.st, self.lt, use_llm=False)
+        self.assertEqual(nlu.intent, "add_reminder")
+        self.assertEqual(nlu.args["title"], "submit the report")
+
     def test_voice_settings_panel_builds_and_saves(self):
         prefs = {}
         fake_app = type("FakeApp", (), {

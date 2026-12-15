@@ -1,10 +1,14 @@
 """Install the verified whisper.cpp English model beside Sayona. No audio is captured."""
 from hashlib import sha256
 from pathlib import Path
+import sys
 import tempfile
 from urllib.request import urlopen
 
-RUNTIME = Path(__file__).resolve().parent / ".voice-runtime"
+_BASE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+RUNTIME = _BASE / ".voice-runtime"
+if not RUNTIME.is_dir() and Path(r"C:\workspace\Sayona\.voice-runtime").is_dir():
+    RUNTIME = Path(r"C:\workspace\Sayona\.voice-runtime")
 MODEL = RUNTIME / "ggml-base.en.bin"
 DIGEST = "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002"
 

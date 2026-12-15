@@ -3,3 +3,12 @@ sounddevice
 faster-whisper>=1.1.0
 pywhispercpp==1.5.1
 kokoro-onnx
+psutil
+mss
+beautifulsoup4
+requests
+openpyxl
+python-docx
+python-pptx
+pymupdf
+Pillow
