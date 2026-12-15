@@ -123,12 +123,14 @@ class BrowserControlTests(unittest.TestCase):
         self.assertNotIn("dash", tts.clean_for_speech("7000-7500"))
 
         fake_hit = search.Hit("Test Headline", "BBC World · Mon", "https://www.bbc.com/news/1")
-        with patch("assistant_search.rss_results", return_value=iter([fake_hit])):
+        with patch("assistant_search.fetch", return_value=b"<rss/>"), \
+             patch("assistant_search.rss_results", return_value=iter([fake_hit])):
             news_res = search.online(search.Search("news", "Dhaka"))
         self.assertIn("BBC World", news_res.message)
         self.assertNotIn("Bing", news_res.message)
 
-        with patch("assistant_search.rss_results", return_value=iter([fake_hit])):
+        with patch("assistant_search.fetch", return_value=b"<rss/>"), \
+             patch("assistant_search.rss_results", return_value=iter([fake_hit])):
             web_res = search.online(search.Search("web", "RAM prices"))
         self.assertIn("bbc.com", web_res.message)
         self.assertNotIn("Bing", web_res.message)
