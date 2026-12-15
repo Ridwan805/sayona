@@ -70,17 +70,24 @@ def synthesize(text: str, voice: str = "af_heart", speed: float = 1.02, polish: 
     return polish_audio(samples, sr, enabled=polish), sr
 
 
-def play_samples(samples: np.ndarray, sr: int, stop_event: threading.Event | None = None, on_level=None) -> None:
+def play_samples(
+    samples: np.ndarray,
+    sr: int,
+    stop_event: threading.Event | None = None,
+    on_level=None,
+    volume: float = 1.0,
+) -> None:
     """Play float32 audio via sounddevice in 20ms chunks, reporting real RMS level to the HUD reactor."""
     if not len(samples):
         return
     import sounddevice as sd
+    vol = max(0.0, min(1.5, float(volume)))
     chunk = max(1, int(sr * 0.02))  # 20ms
     with sd.OutputStream(samplerate=sr, channels=1, dtype="float32") as stream:
         for start in range(0, len(samples), chunk):
             if stop_event is not None and stop_event.is_set():
                 break
-            block = samples[start:start + chunk]
+            block = np.clip(samples[start:start + chunk] * vol, -1.0, 1.0)
             if on_level is not None:
                 rms = math.sqrt(float(np.mean(block * block))) if len(block) else 0.0
                 on_level(min(1300.0, rms * 3600.0))

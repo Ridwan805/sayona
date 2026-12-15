@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-sys.path.insert(0, r"C:\workspace\Sayona")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import voice_speech
 from agents.base_agent import AgentRequest
@@ -42,6 +42,9 @@ class SpeechNormalizationTests(unittest.TestCase):
         self.assertEqual(voice_speech.to_spoken_text("2026-12-15"), "2026 12 15")
         # Strip markdown & URLs
         self.assertEqual(voice_speech.to_spoken_text("**Check** https://example.com now"), "Check now")
+        # Frequencies & GPU model codes
+        self.assertEqual(voice_speech.to_spoken_text("3.5 GHz"), "3.5 gigahertz")
+        self.assertEqual(voice_speech.to_spoken_text("RTX 5070"), "R T X 50 70")
 
 
 class CoreAndAgentsTests(unittest.TestCase):
@@ -142,7 +145,7 @@ class CoreAndAgentsTests(unittest.TestCase):
         self.assertTrue(cal_req.needs_confirm)
 
         # Coding agent AST check
-        ca = CodingAgent(PermissionManager([r"C:\workspace\Sayona"]))
+        ca = CodingAgent(PermissionManager([str(Path(__file__).resolve().parent)]))
         self.assertTrue(ca.can_handle("Explain my recent Git changes"))
 
         # Vision + Coding multi-agent collaboration via Orchestrator
@@ -151,7 +154,7 @@ class CoreAndAgentsTests(unittest.TestCase):
         reg.register(va)
         reg.register(ca)
         reg.register(ra)
-        orch = Orchestrator(reg, ModelManager(), PermissionManager([r"C:\workspace\Sayona"]), TaskManager())
+        orch = Orchestrator(reg, ModelManager(), PermissionManager([str(Path(__file__).resolve().parent)]), TaskManager())
         from PIL import Image
         with patch("agents.vision_agent.capture_active_window", return_value=("VS Code", Image.new("RGB", (200, 100)))), \
              patch("agents.vision_agent._windows_ocr", return_value="SyntaxError: invalid syntax on line 10"):

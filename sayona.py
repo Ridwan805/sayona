@@ -54,7 +54,7 @@ from scoreboards import FEEDS as BOARDS, SPORTS, fetch_board, follows, sport_of,
 from PySide6.QtCore import QSize, QDateTime, QEvent, QTime, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QIcon, QPainter, QPen, QPixmap, QRadialGradient, QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QCheckBox, QDateEdit, QFrame, QTimeEdit, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QAbstractItemView, QApplication, QComboBox, QCheckBox, QDateEdit, QDoubleSpinBox, QFrame, QTimeEdit, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter, QSystemTrayIcon, QTabWidget,
     QVBoxLayout, QWidget, QStackedWidget,
 )
@@ -839,7 +839,7 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
         self.overlay_title.setStyleSheet("color: #67e8f9; font-size: 13px; font-weight: 700; letter-spacing: 1.5px;")
         overlay_head.addWidget(self.overlay_title, 1)
         back_hud = QPushButton("← Return to HUD")
-        back_hud.clicked.connect(lambda: self.navigation.setCurrentRow(5))
+        back_hud.clicked.connect(self.return_to_hud)
         overlay_head.addWidget(back_hud)
         overlay_layout.addLayout(overlay_head)
 
@@ -1418,6 +1418,15 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
         self.mute_key.activated.connect(self.mute_button.toggle)
         controls_row.addWidget(self.mute_button)
 
+        self.speaker_mute_button = QPushButton(
+            "Unmute speaker" if self.preference("sayona_speaker_muted", "0") == "1" else "Mute speaker"
+        )
+        self.speaker_mute_button.setCheckable(True)
+        self.speaker_mute_button.setChecked(self.preference("sayona_speaker_muted", "0") == "1")
+        self.speaker_mute_button.setToolTip("Mute or unmute Sayona's voice output")
+        self.speaker_mute_button.toggled.connect(self.toggle_speaker_mute)
+        controls_row.addWidget(self.speaker_mute_button)
+
         self.hands_free_button = QPushButton()
         self.hands_free_button.setCheckable(True)
         self.hands_free_button.setChecked(self.preference("sayona_hands_free", "1") == "1")
@@ -1464,7 +1473,7 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
         self.floating = desktop.FloatingOrb(self)
         for key, title, default in (("motion", "Animate the Sayona orb", "1"),
                                     ("floating", "Show the floating desktop assistant", "0"),
-                                    ("speak", "Read replies aloud with a Windows voice", "0")):
+                                    ("speak", "Speak replies aloud automatically (Kokoro Neural TTS)", "0")):
             option = QCheckBox(title)
             option.setChecked(self.preference(key, default) == "1")
             option.toggled.connect(lambda value, name=key: self.set_option(name, value))
@@ -1488,6 +1497,23 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
         tts_polish_cb.setChecked(self.preference("sayona_tts_polish", "1") == "1")
         tts_polish_cb.toggled.connect(lambda v: self.set_option("sayona_tts_polish", v))
         options.addWidget(tts_polish_cb)
+        tts_tune_row = QHBoxLayout()
+        tts_tune_row.addWidget(QLabel("Speed:"))
+        self.tts_speed_spin = QDoubleSpinBox()
+        self.tts_speed_spin.setRange(0.70, 1.50)
+        self.tts_speed_spin.setSingleStep(0.04)
+        self.tts_speed_spin.setValue(float(self.preference("sayona_tts_speed", "1.02")))
+        self.tts_speed_spin.valueChanged.connect(lambda v: self.set_preference_raw("sayona_tts_speed", f"{v:.2f}"))
+        tts_tune_row.addWidget(self.tts_speed_spin)
+        tts_tune_row.addWidget(QLabel("Volume:"))
+        self.tts_vol_spin = QDoubleSpinBox()
+        self.tts_vol_spin.setRange(0.10, 1.50)
+        self.tts_vol_spin.setSingleStep(0.10)
+        self.tts_vol_spin.setValue(float(self.preference("sayona_tts_volume", "1.00")))
+        self.tts_vol_spin.valueChanged.connect(lambda v: self.set_preference_raw("sayona_tts_volume", f"{v:.2f}"))
+        tts_tune_row.addWidget(self.tts_vol_spin)
+        tts_tune_row.addStretch(1)
+        options.addLayout(tts_tune_row)
         options.addWidget(ui.label("AI Model (Local Ollama)", "sectionHeading"))
         model_row = QHBoxLayout()
         self.model_combo = ui.Dropdown()
@@ -1670,6 +1696,12 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
         self.greeting_timer.timeout.connect(self.startup_greet)
         self.startup_seq.start(self.preference("sayona_startup_anim", "1") == "1")
         if self.tts_job is not None and self.tts_job.done():
+            try:
+                self.tts_job.result()
+            except Exception as exc:
+                self.voice_status.setText(f"Voice output error: {exc}")
+                if hasattr(self, "status_console"):
+                    self.status_console.status_label.setText("TTS ERROR · CHECK AUDIO OUTPUT")
             self.tts_job = None
             self._speak_level = 0.0
             self._voice_delay = time.monotonic() + .55
@@ -1683,17 +1715,26 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
                 self.status_console.reply_label.setText(self._stream_text[-420:])
         self.update_voice_hud()
 
+    def return_to_hud(self):
+        """Return cleanly from any overlay back to the main HUD view."""
+        if hasattr(self, "tabs") and hasattr(self, "assistant_tab_index"):
+            self.tabs.setCurrentIndex(self.assistant_tab_index)
+        if hasattr(self, "main_stack") and hasattr(self, "hud_page"):
+            self.main_stack.setCurrentWidget(self.hud_page)
+        if hasattr(self, "navigation") and self.navigation.count() > 5:
+            self.navigation.setCurrentRow(5)
+
     def open_overlay_tab(self, row=None, widget=None):
         """Toggle a single active holographic overlay inside the HUD."""
         if widget is not None:
             if self.main_stack.currentWidget() is self.overlay_page and self.tabs.currentWidget() is widget:
-                self.navigation.setCurrentRow(5)
+                self.return_to_hud()
             else:
                 self.tabs.setCurrentWidget(widget)
             return
         if row is not None:
             if self.main_stack.currentWidget() is self.overlay_page and self.navigation.currentRow() == row:
-                self.navigation.setCurrentRow(5)
+                self.return_to_hud()
             else:
                 self.navigation.setCurrentRow(row)
 
@@ -1784,7 +1825,12 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
                 self.nav_strip.set_active("appearance")
             else:
                 self.nav_strip.set_active(nav_map.get(index, "home"))
-        if self.tabs.widget(index) in (self.settings_page, getattr(self, "appearance_page", None)):
+        if self.tabs.widget(index) in (
+            self.settings_page,
+            getattr(self, "appearance_page", None),
+            getattr(self, "voice_settings_page", None),
+            getattr(self, "agent_settings_page", None),
+        ):
             self.navigation.clearSelection()
             self.navigation.setCurrentRow(-1)
             return
@@ -1814,6 +1860,12 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
         self.floating.setVisible(self.preference("floating") == "1")
         self.hud_core.animate(enabled)
         if self.tts_job is not None and self.tts_job.done():
+            try:
+                self.tts_job.result()
+            except Exception as exc:
+                self.voice_status.setText(f"Voice output error: {exc}")
+                if hasattr(self, "status_console"):
+                    self.status_console.status_label.setText("TTS ERROR · CHECK AUDIO OUTPUT")
             self.tts_job = None
             self._speak_level = 0.0
             self._voice_delay = time.monotonic() + .55
@@ -2089,6 +2141,8 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
     def listen(self):
         if self.mute_button.isChecked():
             self.voice_status.setText("Unmute the microphone first.")
+            if hasattr(self, "status_console"):
+                self.status_console.status_label.setText("MIC MUTED · UNMUTE TO DICTATE")
             return
         if self.voice_job is None and self.assistant_pending is None:
             if self.speech:
@@ -2100,6 +2154,8 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
             self._awake_until = 0
             self.direct_music = self.voice_music.isChecked() and not self.command.text().strip()
             self.voice_status.setText("Listening once… Review the text before sending.")
+            if hasattr(self, "status_console"):
+                self.status_console.status_label.setText("LISTENING · SPEAK NOW")
             self.voice_job = self.voice_pool.submit(desktop.dictate, 7, self.manual_stop,
                                                     self.wake_phrase(), self.capture_level,
                                                     **self._voice_kwargs())
@@ -2320,15 +2376,33 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
                 and ((self.hands_free_button.isChecked() and (visible or background))
                      or (visible and time.monotonic() < self._awake_until)))
 
+    def toggle_speaker_mute(self, muted):
+        self.speaker_mute_button.setText("Unmute speaker" if muted else "Mute speaker")
+        self.set_option("sayona_speaker_muted", muted)
+        if muted:
+            self.stop_speaking()
+
+    def stop_speaking(self):
+        self.tts_stop.set()
+        self._speak_level = 0.0
+        if self.speech:
+            self.speech.stop()
+
     def preview_tts_voice(self):
         name = self.preference("sayona_user_name", self.preference("display_name", "Ridwan"))
-        self.speak_text(f"Good morning, {name}. Systems are online. Your daily briefing is ready.")
+        self.speak_text(f"Good morning, {name}. Systems are online. Your daily briefing is ready.", force_preview=True)
 
-    def _run_kokoro_tts(self, text, voice_id, polish, stop_ev):
-        samples, sr = tts.synthesize(text, voice=voice_id, speed=1.02, polish=polish)
-        tts.play_samples(samples, sr, stop_event=stop_ev, on_level=lambda lv: setattr(self, "_speak_level", lv))
+    def _run_kokoro_tts(self, text, voice_id, speed, volume, polish, stop_ev):
+        samples, sr = tts.synthesize(text, voice=voice_id, speed=speed, polish=polish)
+        tts.play_samples(
+            samples, sr, stop_event=stop_ev,
+            on_level=lambda lv: setattr(self, "_speak_level", lv),
+            volume=volume,
+        )
 
-    def speak_text(self, text):
+    def speak_text(self, text, force_preview=False):
+        if not force_preview and self.preference("sayona_speaker_muted", "0") == "1":
+            return
         text = tts.clean_for_speech(text)
         if not text:
             return
@@ -2340,7 +2414,17 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
             self._speak_level = 0.0
             voice_id = self.preference("sayona_tts_voice", "af_heart")
             polish = self.preference("sayona_tts_polish", "1") == "1"
-            self.tts_job = self.tts_pool.submit(self._run_kokoro_tts, text[:900], voice_id, polish, self.tts_stop)
+            try:
+                speed = float(self.preference("sayona_tts_speed", "1.02"))
+            except (TypeError, ValueError):
+                speed = 1.02
+            try:
+                volume = float(self.preference("sayona_tts_volume", "1.00"))
+            except (TypeError, ValueError):
+                volume = 1.0
+            self.tts_job = self.tts_pool.submit(
+                self._run_kokoro_tts, text[:900], voice_id, speed, volume, polish, self.tts_stop
+            )
             self.apply_options()
             return
         try:
@@ -2487,8 +2571,12 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
                 self.command.setText((self.command.text() + " " + text).strip())
                 self.command.setFocus()
                 self.voice_status.setText("Review and press Enter to send.")
+                if hasattr(self, "status_console"):
+                    self.status_console.status_label.setText("TRANSCRIBED · PRESS ENTER TO SEND")
             else:
                 self.voice_status.setText("No speech detected. Check the input meter and Windows mic level.")
+                if hasattr(self, "status_console"):
+                    self.status_console.status_label.setText("NO SPEECH DETECTED")
         if (self.timer.isActive() and self.wake_job is None and self.voice_job is None and self.assistant_pending is None
                 and not self.speaking() and time.monotonic() >= self._voice_delay and self._always_listen_active()):
             self.wake_stop = threading.Event()
@@ -2497,6 +2585,12 @@ class Sayona(QWidget, hud_bg.HudBackgroundMixin):
                                                    self.wake_phrase(), self.capture_level,
                                                    **self._voice_kwargs())
         if self.tts_job is not None and self.tts_job.done():
+            try:
+                self.tts_job.result()
+            except Exception as exc:
+                self.voice_status.setText(f"Voice output error: {exc}")
+                if hasattr(self, "status_console"):
+                    self.status_console.status_label.setText("TTS ERROR · CHECK AUDIO OUTPUT")
             self.tts_job = None
             self._speak_level = 0.0
             self._voice_delay = time.monotonic() + .55

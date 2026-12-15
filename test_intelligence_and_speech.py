@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import sqlite3
 import sys
 import threading
@@ -11,7 +12,7 @@ import numpy as np
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-sys.path.insert(0, r"C:\workspace\Sayona")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app_controller
 import app_launcher

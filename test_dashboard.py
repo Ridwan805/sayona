@@ -332,6 +332,25 @@ class DashboardTest(unittest.TestCase):
         self.window.render_news()
         self.assertEqual(self.window.news.item(0).data(ui.ARTICLE)[2], with_image[0][4])
 
+    def test_overlay_return_to_hud_and_speaker_mute(self):
+        w = self.window
+        w.open_voice_settings()
+        self.assertIs(w.main_stack.currentWidget(), w.overlay_page)
+        self.assertIs(w.tabs.currentWidget(), w.voice_settings_page)
+        w.return_to_hud()
+        self.assertIs(w.main_stack.currentWidget(), w.hud_page)
+
+        w.open_agent_settings()
+        self.assertIs(w.main_stack.currentWidget(), w.overlay_page)
+        self.assertIs(w.tabs.currentWidget(), w.agent_settings_page)
+        w.open_agent_settings()  # toggle off
+        self.assertIs(w.main_stack.currentWidget(), w.hud_page)
+
+        w.speaker_mute_button.setChecked(True)
+        self.assertEqual(w.preference("sayona_speaker_muted"), "1")
+        w.speaker_mute_button.setChecked(False)
+        self.assertEqual(w.preference("sayona_speaker_muted"), "0")
+
 
 class SportsDisplayTest(unittest.TestCase):
     def test_compact_scores(self):

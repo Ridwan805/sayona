@@ -48,7 +48,7 @@ echo Building Sayona.exe from %APP_DIR%\sayona.py...
     --collect-all language_tags ^
     --collect-all espeakng_loader ^
     --collect-binaries ctranslate2 ^
-    --collect-binaries sounddevice ^
+    --collect-all _sounddevice_data ^
     --hidden-import PySide6.QtTextToSpeech ^
     --hidden-import PySide6.QtSvg ^
     --hidden-import faster_whisper ^

@@ -45,7 +45,7 @@ class AgentManagementPanel(QWidget):
         lay.addWidget(QLabel("Approved Project & Document Folders (semicolon-separated):"))
         folder_row = QHBoxLayout()
         self.folders_edit = QLineEdit()
-        self.folders_edit.setPlaceholderText(r"C:\Users\pc\Downloads; C:\Users\pc\Documents; C:\workspace\Sayona")
+        self.folders_edit.setPlaceholderText(r"C:\Users\pc\Downloads; C:\Users\pc\Documents; G:\sayona")
         save_folders = QPushButton("Save Folders")
         save_folders.clicked.connect(self.save_folders)
         folder_row.addWidget(self.folders_edit, 1)

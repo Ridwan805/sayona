@@ -52,7 +52,7 @@ class PermissionManager:
             str(home / "Downloads"),
             str(home / "Documents"),
             str(home / "Desktop"),
-            r"C:\workspace\Sayona",
+            str(Path(__file__).resolve().parent.parent),
         ]
 
     def set_approved_folders(self, folders: list[str]) -> None:

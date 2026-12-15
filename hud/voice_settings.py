@@ -278,6 +278,7 @@ class VoiceSettingsPanel(QWidget):
             self.app.set_preference("sayona_custom_vocab", self.vocab_edit.text().strip())
         # Reset cached engine if model/device changed
         voice.engine.cache_clear()
+        voice._cached_faster_engine.cache_clear()
         self.app.cancel_capture()
         self.test_result_label.setText("Voice settings saved.")
 

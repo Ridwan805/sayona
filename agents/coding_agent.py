@@ -19,10 +19,10 @@ class CodingAgent(BaseAgent):
     description = "Reviews approved projects, explains errors, inspects Git changes, runs tests, and builds scripts/games."
     capabilities = ("project_review", "git_changes", "commit_message", "run_tests", "code_generation")
 
-    def __init__(self, permissions: PermissionManager, model_manager=None, project_dir: str = r"C:\workspace\Sayona"):
+    def __init__(self, permissions: PermissionManager, model_manager=None, project_dir: str | None = None):
         self.permissions = permissions
         self.model_manager = model_manager
-        self.project_dir = Path(project_dir)
+        self.project_dir = Path(project_dir) if project_dir else Path(__file__).resolve().parent.parent
 
     def can_handle(self, prompt: str, intent: str = "") -> bool:
         if intent == "coding_task":

@@ -633,7 +633,9 @@ def dictate(
     stop = stop_event or threading.Event()
     if stop.is_set():
         return ""
-    engine()
+    eng = engine()
+    if type(eng) is _FasterWhisperAdapter:
+        _cached_faster_engine(_normalize_model_name(model_name), (device_mode or "auto").lower())
     try:
         import numpy as np
         import sounddevice as sd

@@ -54,10 +54,12 @@ def to_spoken_text(text: str) -> str:
     s = re.sub(r"\b(\d+(?:\.\d+)?)\s*°\s*F\b", r"\1 degrees Fahrenheit", s, flags=re.I)
     s = re.sub(r"\b(\d+(?:\.\d+)?)\s*%", r"\1 percent", s)
 
-    # Storage & memory units
+    # Storage, memory & frequency units
     s = re.sub(r"\b(\d+(?:\.\d+)?)\s*GB\b", r"\1 gigabytes", s, flags=re.I)
     s = re.sub(r"\b(\d+(?:\.\d+)?)\s*TB\b", r"\1 terabytes", s, flags=re.I)
     s = re.sub(r"\b(\d+(?:\.\d+)?)\s*MB\b", r"\1 megabytes", s, flags=re.I)
+    s = re.sub(r"\b(\d+(?:\.\d+)?)\s*GHz\b", r"\1 gigahertz", s, flags=re.I)
+    s = re.sub(r"\b(\d+(?:\.\d+)?)\s*MHz\b", r"\1 megahertz", s, flags=re.I)
 
     # Times: "3:30 PM" -> "3:30 in the afternoon", "9:00 AM" -> "9 in the morning"
     def _time_repl(m):
@@ -78,6 +80,7 @@ def to_spoken_text(text: str) -> str:
     s = re.sub(r"\b(\d{1,2}):(\d{2})\s*(a\.?m\.?|p\.?m\.?)\b", _time_repl, s, flags=re.I)
 
     # Technical abbreviations & word-acronyms
+    s = re.sub(r"\bRTX[-\s]?(\d{2})(\d{2})\b", r"R T X \1 \2", s, flags=re.I)
     s = re.sub(r"\bDDR5\b", "DDR five", s, flags=re.I)
     s = re.sub(r"\bDDR4\b", "DDR four", s, flags=re.I)
     s = re.sub(r"\bRAM\b", "ram", s)
