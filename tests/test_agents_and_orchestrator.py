@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import voice_speech
 from agents.base_agent import AgentRequest
@@ -145,7 +145,7 @@ class CoreAndAgentsTests(unittest.TestCase):
         self.assertTrue(cal_req.needs_confirm)
 
         # Coding agent AST check
-        ca = CodingAgent(PermissionManager([str(Path(__file__).resolve().parent)]))
+        ca = CodingAgent(PermissionManager([str(Path(__file__).resolve().parent.parent)]))
         self.assertTrue(ca.can_handle("Explain my recent Git changes"))
 
         # Vision + Coding multi-agent collaboration via Orchestrator
@@ -154,7 +154,7 @@ class CoreAndAgentsTests(unittest.TestCase):
         reg.register(va)
         reg.register(ca)
         reg.register(ra)
-        orch = Orchestrator(reg, ModelManager(), PermissionManager([str(Path(__file__).resolve().parent)]), TaskManager())
+        orch = Orchestrator(reg, ModelManager(), PermissionManager([str(Path(__file__).resolve().parent.parent)]), TaskManager())
         from PIL import Image
         with patch("agents.vision_agent.capture_active_window", return_value=("VS Code", Image.new("RGB", (200, 100)))), \
              patch("agents.vision_agent._windows_ocr", return_value="SyntaxError: invalid syntax on line 10"):

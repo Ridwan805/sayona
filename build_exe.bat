@@ -34,6 +34,7 @@ echo Building Sayona.exe from %APP_DIR%\sayona.py...
     --workpath "%BUILD_TMP%\work" ^
     --specpath "%BUILD_TMP%\spec" ^
     --paths "%APP_DIR%" ^
+    --exclude-module tests ^
     --add-data "%APP_DIR%\theme.qss;." ^
     --add-data "%APP_DIR%\team-logos.json;." ^
     --add-data "%APP_DIR%\sports-fixtures.jsonl;." ^
